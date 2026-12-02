@@ -53,13 +53,13 @@ public class AutoModerScreen extends Screen {
     ) {}
 
     private static final List<Ban51Option> OPTIONS_51 = List.of(
-            new Ban51Option("Чит", "ban %s 5.1 server:anarchy", true),
-            new Ban51Option("Отказ", "ban %s 5.1[Отказ от проверки] server:anarchy", true),
-            new Ban51Option("Игнор", "ban %s 5.1[Игнор пройти проверку] server:anarchy", true),
-            new Ban51Option("Лив", "ban %s 5.1[Лив с проверки] server:anarchy", true),
-            new Ban51Option("Хранение", "ban %s 5.1[Хранение] server:anarchy", true),
-            new Ban51Option("Признание (30д)", "ban %s 30d 5.1[Признание] server:anarchy", false),
-            new Ban51Option("Тим (14д)", "ban %s 14d 5.1[Тим с читером] server:anarchy", false)
+            new Ban51Option("Чит", "ban %s 5.1 server:anarchy -s", true),
+            new Ban51Option("Отказ", "ban %s 5.1[Отказ от проверки] server:anarchy -s", true),
+            new Ban51Option("Игнор", "ban %s 5.1[Игнор пройти проверку] server:anarchy -s", true),
+            new Ban51Option("Лив", "ban %s 5.1[Лив с проверки] server:anarchy -s", true),
+            new Ban51Option("Хранение", "ban %s 5.1[Хранение] server:anarchy -s", true),
+            new Ban51Option("Признание (30д)", "ban %s 30d 5.1[Признание] server:anarchy -s", false),
+            new Ban51Option("Тим (14д)", "ban %s 14d 5.1[Тим с читером] server:anarchy -s", false)
     );
 
     private static final List<MultiOption> OPTIONS_MULTI = List.of(
@@ -76,7 +76,7 @@ public class AutoModerScreen extends Screen {
 
     private String targetNick51 = "";
     private String targetNickMulti = "";
-    private String nickDraft = AutoModerClient.config.myNick;
+    private String nickDraft = AutoModerClient.config.myNick != null ? AutoModerClient.config.myNick : "";
 
     private EditBox targetField;
     private EditBox nickField;
@@ -284,10 +284,10 @@ public class AutoModerScreen extends Screen {
                         }
                         String cmd;
                         if (isPerm) {
-                            cmd = "ban " + targetNickMulti + " Многократное нарушение правил проекта. [При повторном нарушении срок будет увеличен] (Навсегда) server:anarchy";
+                            cmd = "ban " + targetNickMulti + " Многократное нарушение правил проекта. [При повторном нарушении срок будет увеличен] (Навсегда) server:anarchy -s";
                         } else {
                             String d = opt.durationCode();
-                            cmd = "ban " + targetNickMulti + " " + d + " Многократное нарушение правил проекта. [При повторном нарушении срок будет увеличен] (" + d + ") server:anarchy";
+                            cmd = "ban " + targetNickMulti + " " + d + " Многократное нарушение правил проекта. [При повторном нарушении срок будет увеличен] (" + d + ") server:anarchy -s";
                         }
                         if (minecraft != null && minecraft.getConnection() != null) {
                             minecraft.getConnection().sendCommand(cmd);
@@ -365,7 +365,8 @@ public class AutoModerScreen extends Screen {
 
         context.fill(winX + 10, winY + winH - 38, winX + sidebarW - 10, winY + winH - 37, COL_BORDER);
         drawUserIcon(context, winX + 14, winY + winH - 27, DatabaseManager.isAuthorized() ? COL_SUCCESS : COL_DANGER);
-        String nickText = AutoModerClient.config.myNick.isEmpty() ? "Не привязан" : AutoModerClient.config.myNick;
+        String savedNick = AutoModerClient.config.myNick;
+        String nickText = (savedNick == null || savedNick.isEmpty()) ? "Не привязан" : savedNick;
         int nickCol = DatabaseManager.isAuthorized() ? COL_TEXT_PRIMARY : COL_DANGER;
         context.text(this.font, trimText(nickText, 14), winX + 30, winY + winH - 29, nickCol, false);
         context.text(this.font, DatabaseManager.isAuthorized() ? "Доступ: ОК" : "Заблокирован", winX + 30, winY + winH - 18, COL_TEXT_MUTED, false);
@@ -457,7 +458,7 @@ public class AutoModerScreen extends Screen {
                 "5.3: Авто-сверка /iphist по 3 красным никам + ручной буфер",
                 "6.1 (мут 2ч) и 6.3 (бан 2д) в чате + авто /realname для ~",
                 "/ww: ccheck call -> tp -> ccheck hold -> seen (авто-лив 5.1)",
-                "Быстрые панели банов по 5.1 и Многократному нарушению"
+                "Тихие наказания (-s) в панелях 5.1 и Многократа"
         };
         for (int i = 0; i < items.length; i++) {
             int iy = featY + 28 + i * 19;
