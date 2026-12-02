@@ -13,12 +13,16 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.ChatComponent;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.Identifier;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -51,6 +55,11 @@ public class AutoModerClient implements ClientModInitializer {
 
     private static final Pattern ALTS_SCAN_PATTERN = Pattern.compile(
             "(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?(?:\\*\\*\\s*)?Сканируем игрока\\s+([A-Za-z0-9_]{3,20})",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern IPHIST_HEADER_PATTERN = Pattern.compile(
+            "История входов для игрока\\s+([A-Za-z0-9_]{3,20})",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -303,14 +312,31 @@ public class AutoModerClient implements ClientModInitializer {
                 }
             }
 
+            // Управление авто-проверкой /iphist для 5.3
             if (activeIpScan != null) {
-                if (now - activeIpScan.startedMs > 18000) {
-                    activeIpScan = null;
-                } else if (!activeIpScan.iphistSent && !activeIpScan.redNicks.isEmpty() && now - activeIpScan.lastRedLineMs >= 300) {
-                    activeIpScan.iphistSent = true;
-                    enqueueCommand("iphist " + activeIpScan.targetNick);
-                    for (String redNick : activeIpScan.redNicks) {
-                        enqueueCommand("iphist " + redNick);
+                if (!activeIpScan.iphistSent) {
+                    // Ждём завершения вывода списка /alts (350 мс после последней строки с никами)
+                    if (now - activeIpScan.lastRedLineMs >= 350) {
+                        if (activeIpScan.redNicks.size() < 3) {
+                            // Забаненных аккаунтов меньше 3 — не проверяем и не баним
+                            activeIpScan = null;
+                        } else {
+                            // Набралось ровно 3 забаненных ника — пробиваем /iphist зашедшего и всех 3 аккаунтов
+                            activeIpScan.iphistSent = true;
+                            activeIpScan.iphistSentMs = now;
+                            enqueueCommand("iphist " + activeIpScan.targetNick);
+                            for (String redNick : activeIpScan.redNicks) {
+                                enqueueCommand("iphist " + redNick);
+                            }
+                        }
+                    }
+                } else {
+                    // Когда все 4 /iphist отправлены и прошло 600 мс после последней строки ответа — сверяем IP
+                    if (now - activeIpScan.iphistSentMs >= 2200 && now - activeIpScan.lastIpLineMs >= 600) {
+                        evaluateAndFinishIpScan(activeIpScan);
+                        activeIpScan = null;
+                    } else if (now - activeIpScan.startedMs > 15000) {
+                        activeIpScan = null;
                     }
                 }
             }
@@ -334,6 +360,32 @@ public class AutoModerClient implements ClientModInitializer {
                 }
             }
         });
+    }
+
+    /**
+     * Проверяет, есть ли единый общий IP-адрес у зашедшего игрока и ВСЕХ 3 забаненных аккаунтов.
+     */
+    private void evaluateAndFinishIpScan(ActiveAltsIpScan scan) {
+        if (scan.redNicks.size() < 3) return;
+
+        Set<String> commonIps = new HashSet<>(
+                scan.ipsByNick.getOrDefault(scan.targetNick.toLowerCase(), Set.of())
+        );
+        if (commonIps.isEmpty()) return;
+
+        for (String redNick : scan.redNicks) {
+            Set<String> redIps = scan.ipsByNick.getOrDefault(redNick.toLowerCase(), Set.of());
+            commonIps.retainAll(redIps);
+            if (commonIps.isEmpty()) {
+                // Нет общего IP, совпадающего на всех 3 аккаунтах — не трогаем игрока
+                return;
+            }
+        }
+
+        String matchedIp = commonIps.iterator().next();
+        info("5.3: подтверждён единый IP §e" + matchedIp + "§7 на 3 забаненных аккаунтах (§c"
+                + String.join(", ", scan.redNicks) + "§7)! Бан §e" + scan.targetNick);
+        enqueueCommand("ban " + scan.targetNick + " 5.3 server:anarchy");
     }
 
     private void registerChatListener() {
@@ -389,42 +441,39 @@ public class AutoModerClient implements ClientModInitializer {
             }
 
             if (activeIpScan != null) {
-                if (!activeIpScan.iphistSent && activeIpScan.redNicks.size() < 3 && now - activeIpScan.startedMs <= 2500) {
+                // Сбор первых 3 красных (забаненных) ников из сообщений после "Сканируем игрока"
+                if (!activeIpScan.iphistSent && now - activeIpScan.startedMs <= 2500) {
                     List<String> redInLine = extractRedNicks(message);
                     if (!redInLine.isEmpty()) {
                         activeIpScan.lastRedLineMs = now;
                         for (String rn : redInLine) {
-                            if (!rn.equalsIgnoreCase(activeIpScan.targetNick) && !activeIpScan.redNicks.contains(rn)) {
+                            if (activeIpScan.redNicks.size() >= 3) break;
+                            boolean alreadyAdded = activeIpScan.redNicks.stream().anyMatch(x -> x.equalsIgnoreCase(rn));
+                            if (!rn.equalsIgnoreCase(activeIpScan.targetNick) && !alreadyAdded) {
                                 activeIpScan.redNicks.add(rn);
-                                if (activeIpScan.redNicks.size() >= 3) break;
                             }
                         }
                     }
                 }
 
+                // Запоминаем, для какого игрока сейчас выводится /iphist
+                Matcher headerMatcher = IPHIST_HEADER_PATTERN.matcher(raw);
+                if (headerMatcher.find()) {
+                    activeIpScan.currentHistNick = headerMatcher.group(1).toLowerCase();
+                    activeIpScan.lastIpLineMs = now;
+                    return;
+                }
+
+                // Парсинг IP из ответов /iphist
                 Matcher ipMatcher = IPHIST_LINE_PATTERN.matcher(raw);
                 if (ipMatcher.find()) {
                     String histNick = ipMatcher.group(1).toLowerCase();
+                    if (!activeIpScan.currentHistNick.isEmpty()) {
+                        histNick = activeIpScan.currentHistNick;
+                    }
                     String ip = ipMatcher.group(2);
                     activeIpScan.ipsByNick.computeIfAbsent(histNick, k -> new HashSet<>()).add(ip);
-
-                    String targetLower = activeIpScan.targetNick.toLowerCase();
-                    Set<String> targetIps = activeIpScan.ipsByNick.getOrDefault(targetLower, Set.of());
-
-                    if (!targetIps.isEmpty()) {
-                        for (String redNick : activeIpScan.redNicks) {
-                            Set<String> redIps = activeIpScan.ipsByNick.getOrDefault(redNick.toLowerCase(), Set.of());
-                            for (String tip : targetIps) {
-                                if (redIps.contains(tip)) {
-                                    String toBan = activeIpScan.targetNick;
-                                    activeIpScan = null;
-                                    info("5.3: совпадение IP §e" + tip + "§7 с забаненным §c" + redNick + "§7! Бан §e" + toBan);
-                                    enqueueCommand("ban " + toBan + " 5.3 server:anarchy");
-                                    return;
-                                }
-                            }
-                        }
-                    }
+                    activeIpScan.lastIpLineMs = now;
                 }
             }
         });
@@ -523,29 +572,26 @@ public class AutoModerClient implements ClientModInitializer {
         return input.replaceAll("§.", "");
     }
 
-    static void openGuiScreen(Minecraft client, net.minecraft.client.gui.screens.Screen screen) {
+    static void openGuiScreen(Minecraft client, Screen screen) {
         try {
-            java.lang.reflect.Method setScreen = Minecraft.class.getMethod(
-                    "setScreen",
-                    net.minecraft.client.gui.screens.Screen.class
-            );
+            Method setScreen = Minecraft.class.getMethod("setScreen", Screen.class);
             setScreen.invoke(client, screen);
         } catch (Exception e) {
             info("§cОшибка открытия меню: §e" + e.getMessage());
         }
     }
-    
+
     static void info(String msg) {
         Minecraft client = Minecraft.getInstance();
         Component text = Component.literal("§8[§6AutoModer§8] §7" + msg);
         try {
             if (client.gui != null) {
-                for (java.lang.reflect.Field f : client.gui.getClass().getDeclaredFields()) {
-                    if (f.getType() == net.minecraft.client.gui.components.ChatComponent.class) {
+                for (Field f : client.gui.getClass().getDeclaredFields()) {
+                    if (f.getType() == ChatComponent.class) {
                         f.setAccessible(true);
                         Object chat = f.get(client.gui);
                         if (chat != null) {
-                            for (java.lang.reflect.Method m : chat.getClass().getMethods()) {
+                            for (Method m : chat.getClass().getMethods()) {
                                 if (m.getParameterCount() == 1
                                         && m.getParameterTypes()[0] == Component.class
                                         && m.getReturnType() == void.class) {
@@ -602,7 +648,10 @@ public class AutoModerClient implements ClientModInitializer {
         final String targetNick;
         final long startedMs;
         long lastRedLineMs;
+        long iphistSentMs = 0;
+        long lastIpLineMs = 0;
         boolean iphistSent = false;
+        String currentHistNick = "";
         final List<String> redNicks = new ArrayList<>();
         final Map<String, Set<String>> ipsByNick = new HashMap<>();
 
