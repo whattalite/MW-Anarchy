@@ -174,7 +174,7 @@ public class AutoModerClient implements ClientModInitializer {
             dispatcher.register(ClientCommands.literal("automoder")
                     .executes(ctx -> {
                         Minecraft client = Minecraft.getInstance();
-                        client.execute(() -> (client, new AutoModerScreen()));
+                        client.execute(() -> openGuiScreen(client, new AutoModerScreen()));
                         return 1;
                     })
                     .then(ClientCommands.literal("reg")
