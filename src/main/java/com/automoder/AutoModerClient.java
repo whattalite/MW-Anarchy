@@ -525,15 +525,13 @@ public class AutoModerClient implements ClientModInitializer {
 
     static void openGuiScreen(Minecraft client, net.minecraft.client.gui.screens.Screen screen) {
         try {
-            for (java.lang.reflect.Method m : Minecraft.class.getMethods()) {
-                if (m.getParameterCount() == 1
-                        && m.getParameterTypes()[0] == net.minecraft.client.gui.screens.Screen.class
-                        && m.getReturnType() == void.class) {
-                    m.invoke(client, screen);
-                    return;
-                }
-            }
-        } catch (Exception ignored) {
+            java.lang.reflect.Method setScreen = Minecraft.class.getMethod(
+                    "setScreen",
+                    net.minecraft.client.gui.screens.Screen.class
+            );
+            setScreen.invoke(client, screen);
+        } catch (Exception e) {
+            info("§cОшибка открытия меню: §e" + e.getMessage());
         }
     }
     
