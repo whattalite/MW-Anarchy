@@ -1,7 +1,7 @@
 package com.automoder;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -95,7 +95,7 @@ public class AutoModerScreen extends Screen {
         winX = (this.width - winW) / 2;
         winY = (this.height - winH) / 2;
 
-        rebuildWidgets();
+        rebuildScreenWidgets();
     }
 
     private void addFlatButton(int x, int y, int w, int h, String label, boolean isClose, Button.OnPress onPress) {
@@ -137,7 +137,7 @@ public class AutoModerScreen extends Screen {
         ));
     }
 
-    private void rebuildWidgets() {
+    private void rebuildScreenWidgets() {
         this.clearWidgets();
         visualButtons.clear();
 
@@ -152,7 +152,7 @@ public class AutoModerScreen extends Screen {
             int by = winY + 52 + i * 28;
             addTabButton(winX + 8, by, sidebarW - 16, 24, tab, currentTab == tab, btn -> {
                 currentTab = tab;
-                rebuildWidgets();
+                rebuildScreenWidgets();
             });
         }
 
@@ -178,12 +178,12 @@ public class AutoModerScreen extends Screen {
                 btn -> {
                     if (!DatabaseManager.isAuthorized()) {
                         currentTab = Tab.SETTINGS;
-                        rebuildWidgets();
+                        rebuildScreenWidgets();
                         return;
                     }
                     AutoModerClient.config.enabled = !AutoModerClient.config.enabled;
                     AutoModerClient.saveConfig();
-                    rebuildWidgets();
+                    rebuildScreenWidgets();
                 }
         );
 
@@ -191,11 +191,11 @@ public class AutoModerScreen extends Screen {
         int bottomY = winY + winH - 36;
         addFlatButton(cx, bottomY, halfW, 24, "Панель 5.1", false, btn -> {
             currentTab = Tab.RULE_51;
-            rebuildWidgets();
+            rebuildScreenWidgets();
         });
         addFlatButton(cx + halfW + 10, bottomY, halfW, 24, "Многократ", false, btn -> {
             currentTab = Tab.MULTIPLE;
-            rebuildWidgets();
+            rebuildScreenWidgets();
         });
     }
 
@@ -208,7 +208,7 @@ public class AutoModerScreen extends Screen {
 
         addFlatButton(cx + cw - 70, winY + 58, 70, 20, "Очистить", false, btn -> {
             targetNick51 = "";
-            rebuildWidgets();
+            rebuildScreenWidgets();
         });
 
         int colW = (cw - 8) / 2;
@@ -254,7 +254,7 @@ public class AutoModerScreen extends Screen {
 
         addFlatButton(cx + cw - 70, winY + 58, 70, 20, "Очистить", false, btn -> {
             targetNickMulti = "";
-            rebuildWidgets();
+            rebuildScreenWidgets();
         });
 
         int colW = (cw - 8) / 2;
@@ -312,9 +312,9 @@ public class AutoModerScreen extends Screen {
                 btn -> {
                     if (nickDraft.isBlank()) return;
                     DatabaseManager.registerNickAsync(nickDraft).thenAccept(st -> {
-                        Minecraft.getInstance().execute(this::rebuildWidgets);
+                        Minecraft.getInstance().execute(this::rebuildScreenWidgets);
                     });
-                    rebuildWidgets();
+                    rebuildScreenWidgets();
                 }
         );
 
@@ -327,7 +327,7 @@ public class AutoModerScreen extends Screen {
                 btn -> {
                     AutoModerClient.config.enabled = !AutoModerClient.config.enabled;
                     AutoModerClient.saveConfig();
-                    rebuildWidgets();
+                    rebuildScreenWidgets();
                 }
         );
 
@@ -337,20 +337,20 @@ public class AutoModerScreen extends Screen {
                 COL_ACCENT_SOFT, COL_ACCENT,
                 btn -> {
                     if (minecraft != null) {
-                        minecraft.setScreen(new KeyBindsScreen(this, minecraft.options));
+                        minecraft.openScreen(new KeyBindsScreen(this, minecraft.options));
                     }
                 }
         );
     }
 
     @Override
-    public void renderBackground(GuiGraphics context, int mouseX, int mouseY, float delta) {
+    public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, this.width, this.height, COL_BACKDROP);
     }
 
     @Override
-    public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
-        this.renderBackground(context, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+        this.extractBackground(context, mouseX, mouseY, delta);
 
         context.fill(winX, winY, winX + winW, winY + winH, COL_WINDOW_BG);
         drawBorder(context, winX, winY, winW, winH, COL_BORDER);
@@ -359,20 +359,20 @@ public class AutoModerScreen extends Screen {
         context.fill(winX + sidebarW, winY + 1, winX + sidebarW + 1, winY + winH - 1, COL_BORDER);
 
         drawShieldIcon(context, winX + 14, winY + 15, COL_ACCENT);
-        context.drawString(this.font, "AutoModer", winX + 32, winY + 14, COL_TEXT_PRIMARY, false);
-        context.drawString(this.font, "anarchy 26.3", winX + 32, winY + 25, COL_TEXT_MUTED, false);
+        context.text(this.font, "AutoModer", winX + 32, winY + 14, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "anarchy 26.3", winX + 32, winY + 25, COL_TEXT_MUTED, false);
         context.fill(winX + 10, winY + 42, winX + sidebarW - 10, winY + 43, COL_BORDER);
 
         context.fill(winX + 10, winY + winH - 38, winX + sidebarW - 10, winY + winH - 37, COL_BORDER);
         drawUserIcon(context, winX + 14, winY + winH - 27, DatabaseManager.isAuthorized() ? COL_SUCCESS : COL_DANGER);
         String nickText = AutoModerClient.config.myNick.isEmpty() ? "Не привязан" : AutoModerClient.config.myNick;
         int nickCol = DatabaseManager.isAuthorized() ? COL_TEXT_PRIMARY : COL_DANGER;
-        context.drawString(this.font, trimText(nickText, 14), winX + 30, winY + winH - 29, nickCol, false);
-        context.drawString(this.font, DatabaseManager.isAuthorized() ? "Доступ: ОК" : "Заблокирован", winX + 30, winY + winH - 18, COL_TEXT_MUTED, false);
+        context.text(this.font, trimText(nickText, 14), winX + 30, winY + winH - 29, nickCol, false);
+        context.text(this.font, DatabaseManager.isAuthorized() ? "Доступ: ОК" : "Заблокирован", winX + 30, winY + winH - 18, COL_TEXT_MUTED, false);
 
         int cx = winX + sidebarW + 16;
         int cw = winW - sidebarW - 32;
-        context.drawString(this.font, currentTab.title, cx, winY + 15, COL_TEXT_PRIMARY, false);
+        context.text(this.font, currentTab.title, cx, winY + 15, COL_TEXT_PRIMARY, false);
         context.fill(cx, winY + 33, cx + cw, winY + 34, COL_BORDER);
 
         switch (currentTab) {
@@ -383,10 +383,10 @@ public class AutoModerScreen extends Screen {
         }
 
         renderCustomButtons(context, mouseX, mouseY);
-        super.render(context, mouseX, mouseY, delta);
+        super.extractRenderState(context, mouseX, mouseY, delta);
     }
 
-    private void renderCustomButtons(GuiGraphics context, int mouseX, int mouseY) {
+    private void renderCustomButtons(GuiGraphicsExtractor context, int mouseX, int mouseY) {
         for (VisualButton b : visualButtons) {
             boolean hovered = mouseX >= b.x() && mouseX < b.x() + b.w() && mouseY >= b.y() && mouseY < b.y() + b.h();
             int bg = hovered ? b.hoverBg() : b.bg();
@@ -407,7 +407,7 @@ public class AutoModerScreen extends Screen {
                     case MULTIPLE -> drawRulesIcon(context, ix, iy, iconColor);
                     case SETTINGS -> drawSettingsIcon(context, ix, iy, iconColor);
                 }
-                context.drawString(this.font, b.label(), b.x() + 24, b.y() + 8, b.textColor(), false);
+                context.text(this.font, b.label(), b.x() + 24, b.y() + 8, b.textColor(), false);
             } else {
                 int border = hovered ? b.hoverBorder() : b.border();
                 if ((border >>> 24) > 0) {
@@ -416,16 +416,16 @@ public class AutoModerScreen extends Screen {
                 int tw = this.font.width(b.label());
                 int tx = b.x() + (b.w() - tw) / 2;
                 int ty = b.y() + (b.h() - 8) / 2;
-                context.drawString(this.font, b.label(), tx, ty, b.textColor(), false);
+                context.text(this.font, b.label(), tx, ty, b.textColor(), false);
             }
         }
     }
 
-    private void renderOverview(GuiGraphics context, int cx, int cw) {
+    private void renderOverview(GuiGraphicsExtractor context, int cx, int cw) {
         drawCard(context, cx, winY + 44, cw, 42);
-        context.drawString(this.font, "Статус базы данных", cx + 12, winY + 52, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Статус базы данных", cx + 12, winY + 52, COL_TEXT_PRIMARY, false);
         int stateColor = DatabaseManager.isAuthorized() ? COL_SUCCESS : COL_DANGER;
-        context.drawString(this.font, DatabaseManager.getState().label, cx + 12, winY + 65, stateColor, false);
+        context.text(this.font, DatabaseManager.getState().label, cx + 12, winY + 65, stateColor, false);
 
         int gap = 8;
         int cardW = (cw - gap * 2) / 3;
@@ -433,25 +433,25 @@ public class AutoModerScreen extends Screen {
 
         drawCard(context, cx, statsY, cardW, 44);
         drawRulesIcon(context, cx + 10, statsY + 9, COL_ACCENT);
-        context.drawString(this.font, "5.1 / 5.3", cx + 25, statsY + 9, COL_TEXT_PRIMARY, false);
-        context.drawString(this.font, "Читы / Твинки", cx + 10, statsY + 26, COL_TEXT_MUTED, false);
+        context.text(this.font, "5.1 / 5.3", cx + 25, statsY + 9, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Читы / Твинки", cx + 10, statsY + 26, COL_TEXT_MUTED, false);
 
         int c2x = cx + cardW + gap;
         drawCard(context, c2x, statsY, cardW, 44);
         drawChatIcon(context, c2x + 10, statsY + 9, COL_SUCCESS);
-        context.drawString(this.font, "6.1 / 6.3", c2x + 25, statsY + 9, COL_TEXT_PRIMARY, false);
-        context.drawString(this.font, "Чат (+realname)", c2x + 10, statsY + 26, COL_TEXT_MUTED, false);
+        context.text(this.font, "6.1 / 6.3", c2x + 25, statsY + 9, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Чат (+realname)", c2x + 10, statsY + 26, COL_TEXT_MUTED, false);
 
         int c3x = cx + (cardW + gap) * 2;
         drawCard(context, c3x, statsY, cardW, 44);
         drawKeyIcon(context, c3x + 10, statsY + 9, COL_WARNING);
         String keysLabel = trimText(AutoModerClient.getMenuKeyName() + " / " + AutoModerClient.getToggleKeyName(), 12);
-        context.drawString(this.font, keysLabel, c3x + 25, statsY + 9, COL_TEXT_PRIMARY, false);
-        context.drawString(this.font, "Меню / Пауза", c3x + 10, statsY + 26, COL_TEXT_MUTED, false);
+        context.text(this.font, keysLabel, c3x + 25, statsY + 9, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Меню / Пауза", c3x + 10, statsY + 26, COL_TEXT_MUTED, false);
 
         int featY = winY + 146;
         drawCard(context, cx, featY, cw, 110);
-        context.drawString(this.font, "Активные модули (Anarchy 26.3)", cx + 12, featY + 10, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Активные модули (Anarchy 26.3)", cx + 12, featY + 10, COL_TEXT_PRIMARY, false);
 
         String[] items = {
                 "5.3: Авто-сверка /iphist по 3 красным никам + ручной буфер",
@@ -462,39 +462,39 @@ public class AutoModerScreen extends Screen {
         for (int i = 0; i < items.length; i++) {
             int iy = featY + 28 + i * 19;
             drawCheckIcon(context, cx + 12, iy, COL_SUCCESS);
-            context.drawString(this.font, items[i], cx + 25, iy, COL_TEXT_MUTED, false);
+            context.text(this.font, items[i], cx + 25, iy, COL_TEXT_MUTED, false);
         }
     }
 
-    private void renderRule51(GuiGraphics context, int cx, int cw) {
-        context.drawString(this.font, "Ник нарушителя (выдача бана 5.1 на server:anarchy):", cx, winY + 43, COL_TEXT_MUTED, false);
+    private void renderRule51(GuiGraphicsExtractor context, int cx, int cw) {
+        context.text(this.font, "Ник нарушителя (выдача бана 5.1 на server:anarchy):", cx, winY + 43, COL_TEXT_MUTED, false);
     }
 
-    private void renderMultiple(GuiGraphics context, int cx, int cw) {
-        context.drawString(this.font, "Ник нарушителя (выбор срока многократа):", cx, winY + 43, COL_TEXT_MUTED, false);
+    private void renderMultiple(GuiGraphicsExtractor context, int cx, int cw) {
+        context.text(this.font, "Ник нарушителя (выбор срока многократа):", cx, winY + 43, COL_TEXT_MUTED, false);
     }
 
-    private void renderSettings(GuiGraphics context, int cx, int cw) {
+    private void renderSettings(GuiGraphicsExtractor context, int cx, int cw) {
         drawCard(context, cx, winY + 42, cw, 50);
         String regTitle = "Ник хелпера (" + DatabaseManager.getState().label + ")";
         int titleCol = DatabaseManager.isAuthorized() ? COL_SUCCESS : COL_WARNING;
-        context.drawString(this.font, regTitle, cx + 10, winY + 50, titleCol, false);
+        context.text(this.font, regTitle, cx + 10, winY + 50, titleCol, false);
 
         drawCard(context, cx, winY + 98, cw, 32);
-        context.drawString(this.font, "Мониторинг чата и буфера обмена", cx + 10, winY + 110, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Мониторинг чата и буфера обмена", cx + 10, winY + 110, COL_TEXT_PRIMARY, false);
 
         drawCard(context, cx, winY + 138, cw, 44);
-        context.drawString(this.font, "Горячие клавиши (из настроек игры):", cx + 10, winY + 147, COL_TEXT_PRIMARY, false);
+        context.text(this.font, "Горячие клавиши (из настроек игры):", cx + 10, winY + 147, COL_TEXT_PRIMARY, false);
         String bindsInfo = "Меню: [" + AutoModerClient.getMenuKeyName() + "]  •  Пауза: [" + AutoModerClient.getToggleKeyName() + "]";
-        context.drawString(this.font, bindsInfo, cx + 10, winY + 163, COL_TEXT_MUTED, false);
+        context.text(this.font, bindsInfo, cx + 10, winY + 163, COL_TEXT_MUTED, false);
     }
 
-    private static void drawCard(GuiGraphics ctx, int x, int y, int w, int h) {
+    private static void drawCard(GuiGraphicsExtractor ctx, int x, int y, int w, int h) {
         ctx.fill(x, y, x + w, y + h, COL_CARD_BG);
         drawBorder(ctx, x, y, w, h, COL_BORDER);
     }
 
-    private static void drawBorder(GuiGraphics ctx, int x, int y, int w, int h, int color) {
+    private static void drawBorder(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int color) {
         ctx.fill(x, y, x + w, y + 1, color);
         ctx.fill(x, y + h - 1, x + w, y + h, color);
         ctx.fill(x, y, x + 1, y + h, color);
@@ -506,7 +506,7 @@ public class AutoModerScreen extends Screen {
         return text.substring(0, Math.max(0, maxChars - 1)) + "…";
     }
 
-    private static void drawShieldIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawShieldIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 2, y + 1, x + 10, y + 3, col);
         ctx.fill(x + 1, y + 3, x + 11, y + 8, col);
         ctx.fill(x + 2, y + 8, x + 10, y + 10, col);
@@ -514,14 +514,14 @@ public class AutoModerScreen extends Screen {
         ctx.fill(x + 5, y + 12, x + 7, y + 13, col);
     }
 
-    private static void drawShieldSmallIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawShieldSmallIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 2, y + 1, x + 8, y + 2, col);
         ctx.fill(x + 1, y + 2, x + 9, y + 6, col);
         ctx.fill(x + 2, y + 6, x + 8, y + 8, col);
         ctx.fill(x + 4, y + 8, x + 6, y + 9, col);
     }
 
-    private static void drawHomeIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawHomeIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 4, y + 1, x + 6, y + 2, col);
         ctx.fill(x + 3, y + 2, x + 7, y + 3, col);
         ctx.fill(x + 2, y + 3, x + 8, y + 4, col);
@@ -530,39 +530,39 @@ public class AutoModerScreen extends Screen {
         ctx.fill(x + 4, y + 6, x + 6, y + 9, COL_SIDEBAR_BG);
     }
 
-    private static void drawSettingsIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawSettingsIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 4, y, x + 6, y + 10, col);
         ctx.fill(x, y + 4, x + 10, y + 6, col);
         ctx.fill(x + 2, y + 2, x + 8, y + 8, col);
         ctx.fill(x + 4, y + 4, x + 6, y + 6, COL_SIDEBAR_BG);
     }
 
-    private static void drawRulesIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawRulesIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         drawBorder(ctx, x + 1, y, 8, 10, col);
         ctx.fill(x + 3, y + 2, x + 7, y + 3, col);
         ctx.fill(x + 3, y + 4, x + 7, y + 5, col);
         ctx.fill(x + 3, y + 6, x + 6, y + 7, col);
     }
 
-    private static void drawUserIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawUserIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 3, y + 1, x + 7, y + 4, col);
         ctx.fill(x + 2, y + 5, x + 8, y + 6, col);
         ctx.fill(x + 1, y + 6, x + 9, y + 9, col);
     }
 
-    private static void drawChatIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawChatIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 1, y + 1, x + 9, y + 7, col);
         ctx.fill(x + 2, y + 7, x + 4, y + 9, col);
     }
 
-    private static void drawKeyIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawKeyIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         drawBorder(ctx, x + 1, y + 2, 4, 4, col);
         ctx.fill(x + 5, y + 3, x + 9, y + 4, col);
         ctx.fill(x + 7, y + 4, x + 8, y + 6, col);
         ctx.fill(x + 8, y + 4, x + 9, y + 6, col);
     }
 
-    private static void drawCheckIcon(GuiGraphics ctx, int x, int y, int col) {
+    private static void drawCheckIcon(GuiGraphicsExtractor ctx, int x, int y, int col) {
         ctx.fill(x + 1, y + 4, x + 2, y + 6, col);
         ctx.fill(x + 2, y + 5, x + 4, y + 7, col);
         ctx.fill(x + 4, y + 4, x + 5, y + 6, col);
