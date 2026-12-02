@@ -23,7 +23,7 @@ public class DatabaseManager {
     private static final String DB_PREFIX = "/anarchy";
 
     // Секретный ключ для админ-команд в чате: /automoder db <ключ> ...
-    private static final String ADMIN_KEY = "yostaaa_secret_2026";
+    private static final String ADMIN_KEY = "fish_N_ships01";
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(6))
