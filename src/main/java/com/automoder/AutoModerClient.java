@@ -5,20 +5,18 @@ import com.google.gson.GsonBuilder;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.Identifier;
-import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -114,17 +112,15 @@ public class AutoModerClient implements ClientModInitializer {
                 Identifier.fromNamespaceAndPath("automoder", "general")
         );
 
-        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+        toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.automoder.toggle",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_F8,
+                InputConstants.KEY_F8,
                 modCategory
         ));
 
-        menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+        menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.automoder.menu",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_RIGHT_SHIFT,
+                InputConstants.KEY_RSHIFT,
                 modCategory
         ));
 
@@ -135,7 +131,7 @@ public class AutoModerClient implements ClientModInitializer {
 
     private void registerCommands() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-            dispatcher.register(ClientCommandManager.literal("ww")
+            dispatcher.register(ClientCommands.literal("ww")
                     .executes(ctx -> {
                         if (!DatabaseManager.isAuthorized()) {
                             info("§cДоступ запрещён: §e" + DatabaseManager.getState().label + "§7. Зарегистрируйтесь через §e/automoder reg <ник>");
@@ -166,14 +162,14 @@ public class AutoModerClient implements ClientModInitializer {
                     })
             );
 
-            dispatcher.register(ClientCommandManager.literal("automoder")
+            dispatcher.register(ClientCommands.literal("automoder")
                     .executes(ctx -> {
                         Minecraft client = Minecraft.getInstance();
-                        client.execute(() -> client.setScreen(new AutoModerScreen()));
+                        client.execute(() -> client.openScreen(new AutoModerScreen()));
                         return 1;
                     })
-                    .then(ClientCommandManager.literal("reg")
-                            .then(ClientCommandManager.argument("nick", StringArgumentType.word())
+                    .then(ClientCommands.literal("reg")
+                            .then(ClientCommands.argument("nick", StringArgumentType.word())
                                     .executes(ctx -> {
                                         String nick = StringArgumentType.getString(ctx, "nick");
                                         info("Проверка и привязка ника §e" + nick + "§7 в базе данных...");
@@ -188,7 +184,7 @@ public class AutoModerClient implements ClientModInitializer {
                                         });
                                         return 1;
                                     })))
-                    .then(ClientCommandManager.literal("toggle")
+                    .then(ClientCommands.literal("toggle")
                             .executes(ctx -> {
                                 if (!DatabaseManager.isAuthorized()) {
                                     info("§cМод заблокирован: §e" + DatabaseManager.getState().label);
@@ -199,38 +195,38 @@ public class AutoModerClient implements ClientModInitializer {
                                 info("Статус мода: " + (config.enabled ? "§aВКЛ" : "§cВЫКЛ"));
                                 return 1;
                             }))
-                    .then(ClientCommandManager.literal("status")
+                    .then(ClientCommands.literal("status")
                             .executes(ctx -> {
                                 info("Доступ: §e" + DatabaseManager.getState().label
                                         + " §7| Работа: " + (config.enabled ? "§aВКЛ" : "§cВЫКЛ")
                                         + " §7| Ник: §f" + (config.myNick.isEmpty() ? "§cНЕ УКАЗАН" : config.myNick));
                                 return 1;
                             }))
-                    .then(ClientCommandManager.literal("db")
-                            .then(ClientCommandManager.argument("key", StringArgumentType.word())
-                                    .then(ClientCommandManager.literal("addhelper")
-                                            .then(ClientCommandManager.argument("nick", StringArgumentType.word())
+                    .then(ClientCommands.literal("db")
+                            .then(ClientCommands.argument("key", StringArgumentType.word())
+                                    .then(ClientCommands.literal("addhelper")
+                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "addhelper",
                                                             StringArgumentType.getString(ctx, "nick")
                                                     ))))
-                                    .then(ClientCommandManager.literal("delhelper")
-                                            .then(ClientCommandManager.argument("nick", StringArgumentType.word())
+                                    .then(ClientCommands.literal("delhelper")
+                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "delhelper",
                                                             StringArgumentType.getString(ctx, "nick")
                                                     ))))
-                                    .then(ClientCommandManager.literal("free")
-                                            .then(ClientCommandManager.argument("nick", StringArgumentType.word())
+                                    .then(ClientCommands.literal("free")
+                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "free",
                                                             StringArgumentType.getString(ctx, "nick")
                                                     ))))
-                                    .then(ClientCommandManager.literal("occupy")
-                                            .then(ClientCommandManager.argument("nick", StringArgumentType.word())
+                                    .then(ClientCommands.literal("occupy")
+                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "occupy",
@@ -268,7 +264,7 @@ public class AutoModerClient implements ClientModInitializer {
             if (client.player == null) return;
 
             while (menuKey.consumeClick()) {
-                client.setScreen(new AutoModerScreen());
+                client.openScreen(new AutoModerScreen());
             }
 
             while (toggleKey.consumeClick()) {
@@ -477,8 +473,6 @@ public class AutoModerClient implements ClientModInitializer {
 
     private static List<String> extractRedNicks(Component message) {
         List<String> result = new ArrayList<>();
-        Integer redRgb = ChatFormatting.RED.getColor();
-        Integer darkRedRgb = ChatFormatting.DARK_RED.getColor();
 
         message.visit((style, part) -> {
             TextColor color = style.getColor();
@@ -487,9 +481,7 @@ public class AutoModerClient implements ClientModInitializer {
                 int r = (rgb >> 16) & 0xFF;
                 int g = (rgb >> 8) & 0xFF;
                 int b = rgb & 0xFF;
-                boolean isRed = (redRgb != null && rgb == redRgb)
-                        || (darkRedRgb != null && rgb == darkRedRgb)
-                        || (r >= 170 && g <= 95 && b <= 95);
+                boolean isRed = (r >= 170 && g <= 95 && b <= 95);
 
                 if (isRed) {
                     Matcher m = NICK_EXTRACT_PATTERN.matcher(part);
@@ -533,8 +525,8 @@ public class AutoModerClient implements ClientModInitializer {
 
     static void info(String msg) {
         Minecraft client = Minecraft.getInstance();
-        if (client.player != null) {
-            client.player.displayClientMessage(Component.literal("§8[§6AutoModer§8] §7" + msg), false);
+        if (client.gui != null) {
+            client.gui.getChat().addMessage(Component.literal("§8[§6AutoModer§8] §7" + msg));
         }
     }
 
