@@ -174,7 +174,7 @@ public class AutoModerClient implements ClientModInitializer {
             dispatcher.register(ClientCommands.literal("automoder")
                     .executes(ctx -> {
                         Minecraft client = Minecraft.getInstance();
-                        client.execute(() -> openGuiScreen(client, new AutoModerScreen()));
+                        client.execute(() -> (client, new AutoModerScreen()));
                         return 1;
                     })
                     .then(ClientCommands.literal("reg")
@@ -574,10 +574,29 @@ public class AutoModerClient implements ClientModInitializer {
 
     static void openGuiScreen(Minecraft client, Screen screen) {
         try {
-            Method setScreen = Minecraft.class.getMethod("setScreen", Screen.class);
-            setScreen.invoke(client, screen);
+            Method target = null;
+            for (Method m : Minecraft.class.getMethods()) {
+                if (m.getParameterCount() == 1
+                        && m.getParameterTypes()[0] == Screen.class
+                        && m.getReturnType() == void.class) {
+                    String name = m.getName().toLowerCase();
+                    if (name.contains("disconnect") || name.contains("clear")
+                            || name.contains("level") || name.contains("world")
+                            || name.contains("crash") || name.contains("save")
+                            || name.contains("quit") || name.contains("stop")) {
+                        continue;
+                    }
+                    target = m;
+                    if (name.contains("screen")) {
+                        break;
+                    }
+                }
+            }
+            if (target != null) {
+                target.invoke(client, screen);
+            }
         } catch (Exception e) {
-            info("§cОшибка открытия меню: §e" + e.getMessage());
+            e.printStackTrace();
         }
     }
 
@@ -586,19 +605,29 @@ public class AutoModerClient implements ClientModInitializer {
         Component text = Component.literal("§8[§6AutoModer§8] §7" + msg);
         try {
             if (client.gui != null) {
-                for (Field f : client.gui.getClass().getDeclaredFields()) {
-                    if (f.getType() == ChatComponent.class) {
-                        f.setAccessible(true);
-                        Object chat = f.get(client.gui);
-                        if (chat != null) {
-                            for (Method m : chat.getClass().getMethods()) {
-                                if (m.getParameterCount() == 1
-                                        && m.getParameterTypes()[0] == Component.class
-                                        && m.getReturnType() == void.class) {
-                                    m.invoke(chat, text);
-                                    return;
-                                }
-                            }
+                Object chat = null;
+                for (Method m : client.gui.getClass().getMethods()) {
+                    if (m.getParameterCount() == 0 && m.getReturnType() == ChatComponent.class) {
+                        chat = m.invoke(client.gui);
+                        break;
+                    }
+                }
+                if (chat == null) {
+                    for (Field f : client.gui.getClass().getDeclaredFields()) {
+                        if (f.getType() == ChatComponent.class) {
+                            f.setAccessible(true);
+                            chat = f.get(client.gui);
+                            break;
+                        }
+                    }
+                }
+                if (chat != null) {
+                    for (Method m : chat.getClass().getMethods()) {
+                        if (m.getParameterCount() == 1
+                                && m.getParameterTypes()[0] == Component.class
+                                && m.getReturnType() == void.class) {
+                            m.invoke(chat, text);
+                            return;
                         }
                     }
                 }
