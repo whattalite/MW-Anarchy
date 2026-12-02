@@ -337,7 +337,7 @@ public class AutoModerScreen extends Screen {
                 COL_ACCENT_SOFT, COL_ACCENT,
                 btn -> {
                     if (minecraft != null) {
-                        minecraft.openScreen(new KeyBindsScreen(this, minecraft.options));
+                        AutoModerClient.openGuiScreen(minecraft, new KeyBindsScreen(this, minecraft.options));
                     }
                 }
         );
