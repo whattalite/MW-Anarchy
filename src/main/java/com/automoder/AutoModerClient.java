@@ -165,7 +165,7 @@ public class AutoModerClient implements ClientModInitializer {
             dispatcher.register(ClientCommands.literal("automoder")
                     .executes(ctx -> {
                         Minecraft client = Minecraft.getInstance();
-                        client.execute(() -> client.openScreen(new AutoModerScreen()));
+                        client.execute(() -> openGuiScreen(client, new AutoModerScreen()));
                         return 1;
                     })
                     .then(ClientCommands.literal("reg")
@@ -264,7 +264,7 @@ public class AutoModerClient implements ClientModInitializer {
             if (client.player == null) return;
 
             while (menuKey.consumeClick()) {
-                client.openScreen(new AutoModerScreen());
+                openGuiScreen(client, new AutoModerScreen());
             }
 
             while (toggleKey.consumeClick()) {
@@ -523,10 +523,43 @@ public class AutoModerClient implements ClientModInitializer {
         return input.replaceAll("§.", "");
     }
 
+    static void openGuiScreen(Minecraft client, net.minecraft.client.gui.screens.Screen screen) {
+        try {
+            for (java.lang.reflect.Method m : Minecraft.class.getMethods()) {
+                if (m.getParameterCount() == 1
+                        && m.getParameterTypes()[0] == net.minecraft.client.gui.screens.Screen.class
+                        && m.getReturnType() == void.class) {
+                    m.invoke(client, screen);
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+    
     static void info(String msg) {
         Minecraft client = Minecraft.getInstance();
-        if (client.gui != null) {
-            client.gui.getChat().addMessage(Component.literal("§8[§6AutoModer§8] §7" + msg));
+        Component text = Component.literal("§8[§6AutoModer§8] §7" + msg);
+        try {
+            if (client.gui != null) {
+                for (java.lang.reflect.Field f : client.gui.getClass().getDeclaredFields()) {
+                    if (f.getType() == net.minecraft.client.gui.components.ChatComponent.class) {
+                        f.setAccessible(true);
+                        Object chat = f.get(client.gui);
+                        if (chat != null) {
+                            for (java.lang.reflect.Method m : chat.getClass().getMethods()) {
+                                if (m.getParameterCount() == 1
+                                        && m.getParameterTypes()[0] == Component.class
+                                        && m.getReturnType() == void.class) {
+                                    m.invoke(chat, text);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
         }
     }
 
