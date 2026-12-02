@@ -16,11 +16,14 @@ import java.util.concurrent.CompletableFuture;
 
 public class DatabaseManager {
 
-    // ВСТАВЬ СЮДА СВОЮ ССЫЛКУ ИЗ FIREBASE (без слэша в конце)
+    // Ссылка на твою базу Firebase (без слэша в конце)
     private static final String DB_URL = "https://auto-punish-default-rtdb.europe-west1.firebasedatabase.app";
 
-    // Твой секретный ключ для управления базой прямо из чата Minecraft
-    private static final String ADMIN_KEY = "fish_N_ships01";
+    // Изолированный раздел базы для Анархии (оставь пустым "", если создал отдельный проект Firebase)
+    private static final String DB_PREFIX = "/anarchy";
+
+    // Секретный ключ для админ-команд в чате: /automoder db <ключ> ...
+    private static final String ADMIN_KEY = "yostaaa_secret_2026";
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(6))
@@ -30,7 +33,7 @@ public class DatabaseManager {
         CHECKING("Проверка БД..."),
         AUTHORIZED("Авторизован"),
         NOT_REGISTERED("Ник не зарегистрирован"),
-        NOT_HELPER("Ник не в списке хелперов"),
+        NOT_HELPER("Ник не в списке хелперов Анархии"),
         ALREADY_TAKEN("Ник уже занят другим ПК"),
         DB_ERROR("Ошибка связи с БД");
 
@@ -86,7 +89,7 @@ public class DatabaseManager {
     }
 
     /**
-     * Попытка зарегистрировать ник за текущим ПК (1 раз)
+     * Одноразовая регистрация ника хелпера Анархии за текущим ПК
      */
     public static CompletableFuture<AuthState> registerNickAsync(String rawNick) {
         String cleanNick = rawNick.trim();
@@ -110,7 +113,6 @@ public class DatabaseManager {
                 return CompletableFuture.completedFuture(state);
             }
 
-            // Если ник свободен или уже привязан к этому же ПК — записываем HWID
             return putJsonAsync("/occupied/" + lower + ".json", "\"" + HWID + "\"")
                     .thenApply(ok -> {
                         if (ok) {
@@ -125,7 +127,7 @@ public class DatabaseManager {
         });
     }
 
-    // --- Админ-управление базой из игры ---
+    // --- Админ-управление базой Анархии из игры ---
 
     public static boolean checkAdminKey(String key) {
         return ADMIN_KEY.equals(key);
@@ -155,7 +157,7 @@ public class DatabaseManager {
     private static CompletableFuture<JsonObject> fetchRootAsync() {
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(DB_URL + "/.json"))
+                    .uri(URI.create(DB_URL + DB_PREFIX + "/.json"))
                     .timeout(Duration.ofSeconds(6))
                     .GET()
                     .build();
@@ -175,7 +177,7 @@ public class DatabaseManager {
     private static CompletableFuture<Boolean> putJsonAsync(String path, String jsonBody) {
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(DB_URL + path))
+                    .uri(URI.create(DB_URL + DB_PREFIX + path))
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(6))
                     .PUT(HttpRequest.BodyPublishers.ofString(jsonBody))
@@ -192,7 +194,7 @@ public class DatabaseManager {
     private static CompletableFuture<Boolean> deleteAsync(String path) {
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(DB_URL + path))
+                    .uri(URI.create(DB_URL + DB_PREFIX + path))
                     .timeout(Duration.ofSeconds(6))
                     .DELETE()
                     .build();
