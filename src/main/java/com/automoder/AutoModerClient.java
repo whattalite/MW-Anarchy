@@ -47,6 +47,7 @@ public class AutoModerClient implements ClientModInitializer {
     private static PendingRealname pendingRealname = null;
     private static PendingWwSeen pendingWwSeen = null;
     private static ActiveAltsIpScan activeIpScan = null;
+    private static final Map<String, Long> recentlyBanned53 = new HashMap<>();
 
     static final Set<String> HELPERS_LIST = Set.of(
             "nezex", "rooli303", "menendess1", "astr0hunter", "vict0r",
@@ -308,20 +309,16 @@ public class AutoModerClient implements ClientModInitializer {
                     String leaver = pendingWwSeen.target;
                     pendingWwSeen = null;
                     info("Игрок §e" + leaver + "§7 не найден в /seen — бан за лив с проверки.");
-                    enqueueCommand("ban " + leaver + " 5.1[Лив с проверки] server:anarchy");
+                    enqueueCommand("ban " + leaver + " 5.1[Лив с проверки] server:anarchy -s");
                 }
             }
 
-            // Управление авто-проверкой /iphist для 5.3
             if (activeIpScan != null) {
                 if (!activeIpScan.iphistSent) {
-                    // Ждём завершения вывода списка /alts (350 мс после последней строки с никами)
                     if (now - activeIpScan.lastRedLineMs >= 350) {
                         if (activeIpScan.redNicks.size() < 3) {
-                            // Забаненных аккаунтов меньше 3 — не проверяем и не баним
                             activeIpScan = null;
                         } else {
-                            // Набралось ровно 3 забаненных ника — пробиваем /iphist зашедшего и всех 3 аккаунтов
                             activeIpScan.iphistSent = true;
                             activeIpScan.iphistSentMs = now;
                             enqueueCommand("iphist " + activeIpScan.targetNick);
@@ -331,7 +328,6 @@ public class AutoModerClient implements ClientModInitializer {
                         }
                     }
                 } else {
-                    // Когда все 4 /iphist отправлены и прошло 600 мс после последней строки ответа — сверяем IP
                     if (now - activeIpScan.iphistSentMs >= 2200 && now - activeIpScan.lastIpLineMs >= 600) {
                         evaluateAndFinishIpScan(activeIpScan);
                         activeIpScan = null;
@@ -362,11 +358,9 @@ public class AutoModerClient implements ClientModInitializer {
         });
     }
 
-    /**
-     * Проверяет, есть ли единый общий IP-адрес у зашедшего игрока и ВСЕХ 3 забаненных аккаунтов.
-     */
     private void evaluateAndFinishIpScan(ActiveAltsIpScan scan) {
         if (scan.redNicks.size() < 3) return;
+        if (isRecentlyBanned53(scan.targetNick)) return;
 
         Set<String> commonIps = new HashSet<>(
                 scan.ipsByNick.getOrDefault(scan.targetNick.toLowerCase(), Set.of())
@@ -377,15 +371,15 @@ public class AutoModerClient implements ClientModInitializer {
             Set<String> redIps = scan.ipsByNick.getOrDefault(redNick.toLowerCase(), Set.of());
             commonIps.retainAll(redIps);
             if (commonIps.isEmpty()) {
-                // Нет общего IP, совпадающего на всех 3 аккаунтах — не трогаем игрока
                 return;
             }
         }
 
         String matchedIp = commonIps.iterator().next();
+        markBanned53(scan.targetNick);
         info("5.3: подтверждён единый IP §e" + matchedIp + "§7 на 3 забаненных аккаунтах (§c"
                 + String.join(", ", scan.redNicks) + "§7)! Бан §e" + scan.targetNick);
-        enqueueCommand("ban " + scan.targetNick + " 5.3 server:anarchy");
+        enqueueCommand("ban " + scan.targetNick + " 5.3 server:anarchy -s");
     }
 
     private void registerChatListener() {
@@ -407,7 +401,7 @@ public class AutoModerClient implements ClientModInitializer {
                     } else if (lower.contains("оффлайн") || lower.contains("не найден")) {
                         String leaver = pendingWwSeen.target;
                         pendingWwSeen = null;
-                        enqueueCommand("ban " + leaver + " 5.1[Лив с проверки] server:anarchy");
+                        enqueueCommand("ban " + leaver + " 5.1[Лив с проверки] server:anarchy -s");
                         return;
                     }
                 }
@@ -434,29 +428,40 @@ public class AutoModerClient implements ClientModInitializer {
             Matcher scanStart = ALTS_SCAN_PATTERN.matcher(raw);
             if (scanStart.find()) {
                 String joinedNick = scanStart.group(1);
-                if (!isHelper(joinedNick)) {
-                    activeIpScan = new ActiveAltsIpScan(joinedNick, now);
+                if (isHelper(joinedNick) || isRecentlyBanned53(joinedNick)) {
+                    activeIpScan = null;
+                    return;
                 }
+                List<String> redOnHeader = extractRedNicks(message);
+                boolean targetAlreadyBanned = redOnHeader.stream().anyMatch(rn -> rn.equalsIgnoreCase(joinedNick));
+                if (targetAlreadyBanned) {
+                    activeIpScan = null;
+                    return;
+                }
+                activeIpScan = new ActiveAltsIpScan(joinedNick, now);
                 return;
             }
 
             if (activeIpScan != null) {
-                // Сбор первых 3 красных (забаненных) ников из сообщений после "Сканируем игрока"
                 if (!activeIpScan.iphistSent && now - activeIpScan.startedMs <= 2500) {
                     List<String> redInLine = extractRedNicks(message);
                     if (!redInLine.isEmpty()) {
                         activeIpScan.lastRedLineMs = now;
                         for (String rn : redInLine) {
-                            if (activeIpScan.redNicks.size() >= 3) break;
+                            if (rn.equalsIgnoreCase(activeIpScan.targetNick)) {
+                                // Сам сканируемый аккаунт уже забанен (красный в /alts) — не перебаниваем
+                                activeIpScan = null;
+                                return;
+                            }
+                            if (activeIpScan.redNicks.size() >= 3) continue;
                             boolean alreadyAdded = activeIpScan.redNicks.stream().anyMatch(x -> x.equalsIgnoreCase(rn));
-                            if (!rn.equalsIgnoreCase(activeIpScan.targetNick) && !alreadyAdded) {
+                            if (!alreadyAdded) {
                                 activeIpScan.redNicks.add(rn);
                             }
                         }
                     }
                 }
 
-                // Запоминаем, для какого игрока сейчас выводится /iphist
                 Matcher headerMatcher = IPHIST_HEADER_PATTERN.matcher(raw);
                 if (headerMatcher.find()) {
                     activeIpScan.currentHistNick = headerMatcher.group(1).toLowerCase();
@@ -464,7 +469,6 @@ public class AutoModerClient implements ClientModInitializer {
                     return;
                 }
 
-                // Парсинг IP из ответов /iphist
                 Matcher ipMatcher = IPHIST_LINE_PATTERN.matcher(raw);
                 if (ipMatcher.find()) {
                     String histNick = ipMatcher.group(1).toLowerCase();
@@ -483,8 +487,9 @@ public class AutoModerClient implements ClientModInitializer {
         Matcher altsMatcher = ALTS_SCAN_PATTERN.matcher(text);
         if (altsMatcher.find()) {
             String targetNick = altsMatcher.group(1);
-            if (!isHelper(targetNick)) {
-                enqueueCommand("ban " + targetNick + " 5.3 server:anarchy");
+            if (!isHelper(targetNick) && !isRecentlyBanned53(targetNick)) {
+                markBanned53(targetNick);
+                enqueueCommand("ban " + targetNick + " 5.3 server:anarchy -s");
             }
             return;
         }
@@ -511,13 +516,28 @@ public class AutoModerClient implements ClientModInitializer {
 
     private void processChatViolation(String nick, String msg) {
         if (FAMILY_INSULT.matcher(msg).find()) {
-            enqueueCommand("ban " + nick + " 2d 6.3");
+            enqueueCommand("ban " + nick + " 2d 6.3 -s");
             return;
         }
 
         if (STRONG_INSULT_61.matcher(msg).find()) {
-            enqueueCommand("mute " + nick + " 2h 6.1");
+            enqueueCommand("mute " + nick + " 2h 6.1 -s");
         }
+    }
+
+    private static boolean isRecentlyBanned53(String nick) {
+        String lower = nick.toLowerCase();
+        Long ts = recentlyBanned53.get(lower);
+        if (ts == null) return false;
+        if (System.currentTimeMillis() - ts > 600_000L) {
+            recentlyBanned53.remove(lower);
+            return false;
+        }
+        return true;
+    }
+
+    private static void markBanned53(String nick) {
+        recentlyBanned53.put(nick.toLowerCase(), System.currentTimeMillis());
     }
 
     private static List<String> extractRedNicks(Component message) {
