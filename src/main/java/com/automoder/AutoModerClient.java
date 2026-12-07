@@ -10,9 +10,12 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -47,6 +50,8 @@ public class AutoModerClient implements ClientModInitializer {
     private static PendingRealname pendingRealname = null;
     private static PendingWwSeen pendingWwSeen = null;
     private static ActiveAltsIpScan activeIpScan = null;
+    static ActiveCheatCheck activeCheatCheck = null;
+
     private static final Map<String, Long> recentlyBanned53 = new HashMap<>();
 
     static final Set<String> HELPERS_LIST = Set.of(
@@ -54,30 +59,37 @@ public class AutoModerClient implements ClientModInitializer {
             "kekey", "whattal1te", "kwickie", "l808", "iq_xlebywka"
     );
 
+    private static final String NICK_CHARS = "A-Za-zА-Яа-яЁё0-9_";
+
     private static final Pattern ALTS_SCAN_PATTERN = Pattern.compile(
-            "(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?(?:\\*\\*\\s*)?Сканируем игрока\\s+([A-Za-z0-9_]{3,20})",
-            Pattern.CASE_INSENSITIVE
+            "(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?(?:\\*\\*\\s*)?Сканируем игрока\\s+([" + NICK_CHARS + "]{3,20})",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
     private static final Pattern IPHIST_HEADER_PATTERN = Pattern.compile(
-            "История входов для игрока\\s+([A-Za-z0-9_]{3,20})",
-            Pattern.CASE_INSENSITIVE
+            "История входов для игрока\\s+([" + NICK_CHARS + "]{3,20})",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
     private static final Pattern IPHIST_LINE_PATTERN = Pattern.compile(
-            "-\\s*\\[\\d{2}\\.\\d{2}\\.\\d{4}\\]\\s*([A-Za-z0-9_]{3,20}):\\s*(\\d{1,3}(?:\\.\\d{1,3}){3})"
+            "-\\s*\\[\\d{2}\\.\\d{2}\\.\\d{4}\\]\\s*([" + NICK_CHARS + "]{3,20}):\\s*(\\d{1,3}(?:\\.\\d{1,3}){3})",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
     private static final Pattern CHAT_MSG_PATTERN = Pattern.compile(
-            "^(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?(?:\\[[^\\]]+\\]\\s*)*(?:[^\\s⇨»:\\[\\]]+\\s+){0,4}(~?[A-Za-z0-9_]{3,20})\\s*(?:⇨|»|:)\\s*(.+)$"
+            "^(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?(?:\\[[^\\]]+\\]\\s*)*(?:[^\\s⇨»:\\[\\]]+\\s+){0,4}(~?[" + NICK_CHARS + "]{3,20})\\s*(?:⇨|»|:)\\s*(.+)$",
+            Pattern.UNICODE_CASE
     );
 
     private static final Pattern REALNAME_PATTERN = Pattern.compile(
-            "^>?\\s*~?([A-Za-z0-9_]+)\\s+является\\s+([A-Za-z0-9_]+)",
-            Pattern.CASE_INSENSITIVE
+            "^>?\\s*~?([" + NICK_CHARS + "]+)\\s+является\\s+([" + NICK_CHARS + "]+)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
-    private static final Pattern NICK_EXTRACT_PATTERN = Pattern.compile("([A-Za-z0-9_]{3,20})");
+    private static final Pattern NICK_EXTRACT_PATTERN = Pattern.compile(
+            "([" + NICK_CHARS + "]{3,20})",
+            Pattern.UNICODE_CASE
+    );
 
     private static final Pattern FAMILY_INSULT = Pattern.compile(
             "(?:\\b(?:мам\\S*|мать|матер\\S*|мамаш\\S*|мамку|маму|маме|мамы|мама|матери|батя\\S*|бат[юеи]\\S*|отц\\S*|отец|пап[ауеы]\\S*|папаш\\S*|сестр\\S*|брат\\S*|родн\\S*|семь\\S*|дед\\S*|бабк\\S*|бабуш\\S*|родител\\S*|т[её]щ\\S*|отчим\\S*|мачех\\S*|сын\\S*|доч\\S*)\\b.*?" +
@@ -85,7 +97,7 @@ public class AutoModerClient implements ClientModInitializer {
             "(?:(?:еб\\S*|ёб\\S*|трах\\S*|пидор\\S*|пидр\\S*|шлюх\\S*|сук\\S*|суч\\S*|мраз\\S*|хуй\\S*|хуе\\S*|хуё\\S*|хуи\\S*|бля\\S*|сос\\S*|сдох\\S*|умер\\S*|умр\\S*|подох\\S*|конч\\S*|уеб\\S*|уёб\\S*|гандон\\S*|гондон\\S*|шмар\\S*|шалав\\S*|даун\\S*|чмо\\S*|лох\\S*|тварь\\S*|твар\\S*|в\\s*канав\\S*|под\\s*забор\\S*).*?" +
             "\\b(?:мам\\S*|мать|матер\\S*|мамаш\\S*|батя\\S*|бат[юеи]\\S*|отц\\S*|отец|пап[ауеы]\\S*|сестр\\S*|брат\\S*|родн\\S*|семь\\S*|дед\\S*|бабк\\S*|бабуш\\S*|родител\\S*|отчим\\S*|мачех\\S*)\\b)|" +
             "(?:\\b(?:mq|мкью|мкю|мать\\s*ебал|маму\\s*ебал|ебал\\s*мать|ебал\\s*маму|мать\\s*в\\s*канаве|без\\s*матери|сын\\s*шлюхи|сын\\s*шалавы|сын\\s*бляди|сын\\s*собаки|сын\\s*говна)\\b)",
-            Pattern.CASE_INSENSITIVE
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
     private static final Pattern STRONG_INSULT_61 = Pattern.compile(
@@ -102,7 +114,7 @@ public class AutoModerClient implements ClientModInitializer {
             "сдохни\\S*|подохни\\S*|убью\\S*|вырежу\\S*|зарежу\\S*|вскройся\\S*|убейся\\S*|" +
             "нищ\\S*|нищеброд\\S*|бездар\\S*|клоун\\S*|лох\\S*|лошар\\S*|бомж\\S*|слит\\S*|попущ\\S*" +
             ")\\b",
-            Pattern.CASE_INSENSITIVE
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
     static String getToggleKeyName() {
@@ -111,6 +123,13 @@ public class AutoModerClient implements ClientModInitializer {
 
     static String getMenuKeyName() {
         return menuKey != null ? menuKey.getTranslatedKeyMessage().getString() : "RShift";
+    }
+
+    static String getModeratorNick() {
+        if (config.moderatorNick != null && !config.moderatorNick.isBlank()) {
+            return config.moderatorNick.trim();
+        }
+        return "astr0hunter";
     }
 
     @Override
@@ -137,6 +156,7 @@ public class AutoModerClient implements ClientModInitializer {
         registerCommands();
         registerChatListener();
         registerTickListener();
+        registerHudRenderer();
     }
 
     private void registerCommands() {
@@ -161,15 +181,19 @@ public class AutoModerClient implements ClientModInitializer {
                             return 0;
                         }
 
-                        enqueueCommand("ccheck call " + targetNick);
-                        enqueueCommand("tp " + targetNick);
-                        enqueueCommand("ccheck hold " + targetNick);
-                        enqueueCommand("seen " + targetNick);
-
-                        pendingWwSeen = new PendingWwSeen(targetNick, System.currentTimeMillis());
-                        info("Вызов на проверку §e" + targetNick + "§7 запущен...");
+                        startCheatCheck(targetNick);
                         return 1;
                     })
+                    .then(ClientCommands.argument("nick", StringArgumentType.word())
+                            .executes(ctx -> {
+                                if (!DatabaseManager.isAuthorized()) {
+                                    info("§cДоступ запрещён: §e" + DatabaseManager.getState().label + "§7. Зарегистрируйтесь через §e/automoder reg <ник>");
+                                    return 0;
+                                }
+                                String targetNick = StringArgumentType.getString(ctx, "nick").trim();
+                                startCheatCheck(targetNick);
+                                return 1;
+                            }))
             );
 
             dispatcher.register(ClientCommands.literal("automoder")
@@ -179,9 +203,9 @@ public class AutoModerClient implements ClientModInitializer {
                         return 1;
                     })
                     .then(ClientCommands.literal("reg")
-                            .then(ClientCommands.argument("nick", StringArgumentType.word())
+                            .then(ClientCommands.argument("nick", StringArgumentType.greedyString())
                                     .executes(ctx -> {
-                                        String nick = StringArgumentType.getString(ctx, "nick");
+                                        String nick = StringArgumentType.getString(ctx, "nick").trim();
                                         info("Проверка и привязка ника §e" + nick + "§7 в базе данных...");
                                         DatabaseManager.registerNickAsync(nick).thenAccept(st -> {
                                             Minecraft.getInstance().execute(() -> {
@@ -215,28 +239,28 @@ public class AutoModerClient implements ClientModInitializer {
                     .then(ClientCommands.literal("db")
                             .then(ClientCommands.argument("key", StringArgumentType.word())
                                     .then(ClientCommands.literal("addhelper")
-                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
+                                            .then(ClientCommands.argument("nick", StringArgumentType.greedyString())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "addhelper",
                                                             StringArgumentType.getString(ctx, "nick")
                                                     ))))
                                     .then(ClientCommands.literal("delhelper")
-                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
+                                            .then(ClientCommands.argument("nick", StringArgumentType.greedyString())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "delhelper",
                                                             StringArgumentType.getString(ctx, "nick")
                                                     ))))
                                     .then(ClientCommands.literal("free")
-                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
+                                            .then(ClientCommands.argument("nick", StringArgumentType.greedyString())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "free",
                                                             StringArgumentType.getString(ctx, "nick")
                                                     ))))
                                     .then(ClientCommands.literal("occupy")
-                                            .then(ClientCommands.argument("nick", StringArgumentType.word())
+                                            .then(ClientCommands.argument("nick", StringArgumentType.greedyString())
                                                     .executes(ctx -> handleDbAdmin(
                                                             StringArgumentType.getString(ctx, "key"),
                                                             "occupy",
@@ -247,24 +271,55 @@ public class AutoModerClient implements ClientModInitializer {
         });
     }
 
+    static void startCheatCheck(String targetNick) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null || client.getConnection() == null) return;
+
+        String modNick = getModeratorNick();
+        String notice = targetNick + " Приветствуем, Вам необходимо написать свой дискорд юзернейм Модератору " + modNick + ". "
+                + "В случае - лива с игры/игнорирование просьбы модератора до проверки и в процессе - будет моментальная блокировка. "
+                + "Признание о использовании запрещённых модификаций в чат - выдаётся первичное смягчение ввиде 30 дней.";
+
+        enqueueCommand("ccheck call " + targetNick);
+        enqueueCommand("tp " + targetNick);
+        enqueueCommand("ccheck hold " + targetNick);
+        enqueueChatMessage(notice);
+        enqueueCommand("seen " + targetNick);
+
+        pendingWwSeen = new PendingWwSeen(targetNick, System.currentTimeMillis());
+        activeCheatCheck = new ActiveCheatCheck(targetNick, System.currentTimeMillis(), 5 * 60 * 1000L);
+        info("Вызов на проверку §e" + targetNick + "§7 запущен (таймер 05:00).");
+    }
+
+    static void releaseCheatCheck() {
+        if (activeCheatCheck == null) return;
+        String target = activeCheatCheck.targetNick;
+        activeCheatCheck = null;
+        pendingWwSeen = null;
+        enqueueCommand("ccheck unhold " + target);
+        enqueueCommand("ccheck free " + target);
+        info("§aПроверка игрока §e" + target + " §aзавершена (игрок отпущен).");
+    }
+
     private int handleDbAdmin(String key, String action, String targetNick) {
         if (!DatabaseManager.checkAdminKey(key)) {
             info("§cНеверный админ-ключ базы данных.");
             return 0;
         }
+        String cleanTarget = targetNick.trim();
         switch (action) {
-            case "addhelper" -> DatabaseManager.adminSetHelper(targetNick, true)
+            case "addhelper" -> DatabaseManager.adminSetHelper(cleanTarget, true)
                     .thenAccept(ok -> Minecraft.getInstance().execute(() ->
-                            info(ok ? "§aНик §e" + targetNick + " §aдобавлен в список хелперов БД." : "§cОшибка записи в БД.")));
-            case "delhelper" -> DatabaseManager.adminSetHelper(targetNick, false)
+                            info(ok ? "§aНик §e" + cleanTarget + " §aдобавлен в список хелперов БД." : "§cОшибка записи в БД.")));
+            case "delhelper" -> DatabaseManager.adminSetHelper(cleanTarget, false)
                     .thenAccept(ok -> Minecraft.getInstance().execute(() ->
-                            info(ok ? "§aНик §e" + targetNick + " §aудалён из списка хелперов и освобождён." : "§cОшибка записи в БД.")));
-            case "free" -> DatabaseManager.adminSetOccupied(targetNick, false)
+                            info(ok ? "§aНик §e" + cleanTarget + " §aудалён из списка хелперов и освобождён." : "§cОшибка записи в БД.")));
+            case "free" -> DatabaseManager.adminSetOccupied(cleanTarget, false)
                     .thenAccept(ok -> Minecraft.getInstance().execute(() ->
-                            info(ok ? "§aПривязка ника §e" + targetNick + " §aсброшена (теперь свободен)." : "§cОшибка записи в БД.")));
-            case "occupy" -> DatabaseManager.adminSetOccupied(targetNick, true)
+                            info(ok ? "§aПривязка ника §e" + cleanTarget + " §aсброшена (теперь свободен)." : "§cОшибка записи в БД.")));
+            case "occupy" -> DatabaseManager.adminSetOccupied(cleanTarget, true)
                     .thenAccept(ok -> Minecraft.getInstance().execute(() ->
-                            info(ok ? "§aНик §e" + targetNick + " §aпомечен как занятый в БД." : "§cОшибка записи в БД.")));
+                            info(ok ? "§aНик §e" + cleanTarget + " §aпомечен как занятый в БД." : "§cОшибка записи в БД.")));
         }
         return 1;
     }
@@ -294,13 +349,18 @@ public class AutoModerClient implements ClientModInitializer {
             long now = System.currentTimeMillis();
 
             if (!commandQueue.isEmpty() && now - lastCommandSentMs >= 450) {
-                String cmd = commandQueue.poll();
-                if (cmd != null && client.getConnection() != null) {
-                    client.getConnection().sendCommand(cmd);
-                    lastCommandSentMs = now;
-                    if (pendingWwSeen != null && cmd.equalsIgnoreCase("seen " + pendingWwSeen.target)) {
-                        pendingWwSeen.seenSentMs = now;
+                String entry = commandQueue.poll();
+                if (entry != null && client.getConnection() != null) {
+                    if (entry.startsWith("CHAT:")) {
+                        String chatMsg = entry.substring(5);
+                        client.getConnection().sendChat(chatMsg);
+                    } else {
+                        client.getConnection().sendCommand(entry);
+                        if (pendingWwSeen != null && entry.equalsIgnoreCase("seen " + pendingWwSeen.target)) {
+                            pendingWwSeen.seenSentMs = now;
+                        }
                     }
+                    lastCommandSentMs = now;
                 }
             }
 
@@ -308,6 +368,7 @@ public class AutoModerClient implements ClientModInitializer {
                 if (now - pendingWwSeen.seenSentMs >= 2500) {
                     String leaver = pendingWwSeen.target;
                     pendingWwSeen = null;
+                    activeCheatCheck = null;
                     info("Игрок §e" + leaver + "§7 не найден в /seen — бан за лив с проверки.");
                     enqueueCommand("ban " + leaver + " 5.1[Лив с проверки] server:anarchy -s");
                 }
@@ -358,28 +419,67 @@ public class AutoModerClient implements ClientModInitializer {
         });
     }
 
+    private void registerHudRenderer() {
+        HudRenderCallback.EVENT.register((GuiGraphicsExtractor context, DeltaTracker tickCounter) -> {
+            if (!DatabaseManager.isAuthorized() || activeCheatCheck == null) return;
+
+            Minecraft client = Minecraft.getInstance();
+            if (client.player == null || client.options.hideGui) return;
+
+            long remMs = activeCheatCheck.getRemainingMs();
+            long totalSec = remMs / 1000L;
+            long min = totalSec / 60L;
+            long sec = totalSec % 60L;
+            String timerStr = remMs > 0 ? String.format("%02d:%02d", min, sec) : "00:00 (ВРЕМЯ ВЫШЛО)";
+
+            int boxW = 192;
+            int boxH = 54;
+            int x = 10;
+            int y = 10;
+
+            int accentCol = remMs > 60_000L ? 0xFF5B8DEF : (remMs > 0 ? 0xFFF59E0B : 0xFFEF4444);
+
+            context.fill(x, y, x + boxW, y + boxH, 0xEC111318);
+            context.fill(x, y, x + 3, y + boxH, accentCol);
+            context.fill(x, y, x + boxW, y + 1, 0xFF252A36);
+            context.fill(x, y + boxH - 1, x + boxW, y + boxH, 0xFF252A36);
+            context.fill(x + boxW - 1, y, x + boxW, y + boxH, 0xFF252A36);
+
+            context.text(client.font, "Проверка 5.1 (Анархия)", x + 9, y + 7, 0xFFF3F4F6, false);
+            context.text(client.font, "Игрок: " + activeCheatCheck.targetNick, x + 9, y + 20, 0xFF8A91A4, false);
+            context.text(client.font, "Таймер: " + timerStr, x + 9, y + 32, accentCol, false);
+            context.text(client.font, "Меню [" + getMenuKeyName() + "] -> 5.1", x + 9, y + 43, 0xFF6B7280, false);
+        });
+    }
+
     private void evaluateAndFinishIpScan(ActiveAltsIpScan scan) {
         if (scan.redNicks.size() < 3) return;
         if (isRecentlyBanned53(scan.targetNick)) return;
 
-        Set<String> commonIps = new HashSet<>(
-                scan.ipsByNick.getOrDefault(scan.targetNick.toLowerCase(), Set.of())
+        Set<String> commonSubnets = new HashSet<>(
+                scan.subnetsByNick.getOrDefault(scan.targetNick.toLowerCase(Locale.ROOT), Set.of())
         );
-        if (commonIps.isEmpty()) return;
+        if (commonSubnets.isEmpty()) return;
 
         for (String redNick : scan.redNicks) {
-            Set<String> redIps = scan.ipsByNick.getOrDefault(redNick.toLowerCase(), Set.of());
-            commonIps.retainAll(redIps);
-            if (commonIps.isEmpty()) {
+            Set<String> redSubnets = scan.subnetsByNick.getOrDefault(redNick.toLowerCase(Locale.ROOT), Set.of());
+            commonSubnets.retainAll(redSubnets);
+            if (commonSubnets.isEmpty()) {
                 return;
             }
         }
 
-        String matchedIp = commonIps.iterator().next();
+        String matchedSubnet = commonSubnets.iterator().next();
         markBanned53(scan.targetNick);
-        info("5.3: подтверждён единый IP §e" + matchedIp + "§7 на 3 забаненных аккаунтах (§c"
+        info("5.3: подтверждена единая подсеть §e" + matchedSubnet + "§7 на 3 забаненных аккаунтах (§c"
                 + String.join(", ", scan.redNicks) + "§7)! Бан §e" + scan.targetNick);
         enqueueCommand("ban " + scan.targetNick + " 5.3 server:anarchy -s");
+    }
+
+    private static String toSubnet24(String ip) {
+        String[] parts = ip.trim().split("\\.");
+        if (parts.length != 4) return ip.trim();
+        return parts[0] + "." + parts[1] + "." + parts[2] + ".0/24";
     }
 
     private void registerChatListener() {
@@ -392,8 +492,8 @@ public class AutoModerClient implements ClientModInitializer {
             long now = System.currentTimeMillis();
 
             if (pendingWwSeen != null && pendingWwSeen.seenSentMs > 0) {
-                String lower = raw.toLowerCase();
-                if (lower.contains(pendingWwSeen.target.toLowerCase())) {
+                String lower = raw.toLowerCase(Locale.ROOT);
+                if (lower.contains(pendingWwSeen.target.toLowerCase(Locale.ROOT))) {
                     if (lower.contains("онлайн") || lower.contains("в сети")) {
                         info("Игрок §e" + pendingWwSeen.target + "§a в сети — проверка продолжается.");
                         pendingWwSeen = null;
@@ -401,6 +501,7 @@ public class AutoModerClient implements ClientModInitializer {
                     } else if (lower.contains("оффлайн") || lower.contains("не найден")) {
                         String leaver = pendingWwSeen.target;
                         pendingWwSeen = null;
+                        activeCheatCheck = null;
                         enqueueCommand("ban " + leaver + " 5.1[Лив с проверки] server:anarchy -s");
                         return;
                     }
@@ -449,7 +550,6 @@ public class AutoModerClient implements ClientModInitializer {
                         activeIpScan.lastRedLineMs = now;
                         for (String rn : redInLine) {
                             if (rn.equalsIgnoreCase(activeIpScan.targetNick)) {
-                                // Сам сканируемый аккаунт уже забанен (красный в /alts) — не перебаниваем
                                 activeIpScan = null;
                                 return;
                             }
@@ -464,19 +564,19 @@ public class AutoModerClient implements ClientModInitializer {
 
                 Matcher headerMatcher = IPHIST_HEADER_PATTERN.matcher(raw);
                 if (headerMatcher.find()) {
-                    activeIpScan.currentHistNick = headerMatcher.group(1).toLowerCase();
+                    activeIpScan.currentHistNick = headerMatcher.group(1).toLowerCase(Locale.ROOT);
                     activeIpScan.lastIpLineMs = now;
                     return;
                 }
 
                 Matcher ipMatcher = IPHIST_LINE_PATTERN.matcher(raw);
                 if (ipMatcher.find()) {
-                    String histNick = ipMatcher.group(1).toLowerCase();
+                    String histNick = ipMatcher.group(1).toLowerCase(Locale.ROOT);
                     if (!activeIpScan.currentHistNick.isEmpty()) {
                         histNick = activeIpScan.currentHistNick;
                     }
-                    String ip = ipMatcher.group(2);
-                    activeIpScan.ipsByNick.computeIfAbsent(histNick, k -> new HashSet<>()).add(ip);
+                    String subnet24 = toSubnet24(ipMatcher.group(2));
+                    activeIpScan.subnetsByNick.computeIfAbsent(histNick, k -> new HashSet<>()).add(subnet24);
                     activeIpScan.lastIpLineMs = now;
                 }
             }
@@ -526,7 +626,7 @@ public class AutoModerClient implements ClientModInitializer {
     }
 
     private static boolean isRecentlyBanned53(String nick) {
-        String lower = nick.toLowerCase();
+        String lower = nick.toLowerCase(Locale.ROOT);
         Long ts = recentlyBanned53.get(lower);
         if (ts == null) return false;
         if (System.currentTimeMillis() - ts > 600_000L) {
@@ -537,7 +637,7 @@ public class AutoModerClient implements ClientModInitializer {
     }
 
     private static void markBanned53(String nick) {
-        recentlyBanned53.put(nick.toLowerCase(), System.currentTimeMillis());
+        recentlyBanned53.put(nick.toLowerCase(Locale.ROOT), System.currentTimeMillis());
     }
 
     private static List<String> extractRedNicks(Component message) {
@@ -581,11 +681,16 @@ public class AutoModerClient implements ClientModInitializer {
     }
 
     private boolean isHelper(String nick) {
-        return HELPERS_LIST.contains(nick.toLowerCase());
+        String lower = nick.toLowerCase(Locale.ROOT);
+        return HELPERS_LIST.contains(lower) || DatabaseManager.isHelperCached(lower);
     }
 
     static void enqueueCommand(String cmd) {
         commandQueue.add(cmd);
+    }
+
+    static void enqueueChatMessage(String message) {
+        commandQueue.add("CHAT:" + message);
     }
 
     private static String stripColors(String input) {
@@ -599,7 +704,7 @@ public class AutoModerClient implements ClientModInitializer {
                 if (m.getParameterCount() == 1
                         && m.getParameterTypes()[0] == Screen.class
                         && m.getReturnType() == void.class) {
-                    String name = m.getName().toLowerCase();
+                    String name = m.getName().toLowerCase(Locale.ROOT);
                     if (name.contains("disconnect") || name.contains("clear")
                             || name.contains("level") || name.contains("world")
                             || name.contains("crash") || name.contains("save")
@@ -680,6 +785,23 @@ public class AutoModerClient implements ClientModInitializer {
     static class ModConfig {
         boolean enabled = true;
         String myNick = "";
+        String moderatorNick = "astr0hunter";
+    }
+
+    static class ActiveCheatCheck {
+        final String targetNick;
+        final long startedAtMs;
+        final long durationMs;
+
+        ActiveCheatCheck(String targetNick, long startedAtMs, long durationMs) {
+            this.targetNick = targetNick;
+            this.startedAtMs = startedAtMs;
+            this.durationMs = durationMs;
+        }
+
+        long getRemainingMs() {
+            return Math.max(0L, (startedAtMs + durationMs) - System.currentTimeMillis());
+        }
     }
 
     private record PendingRealname(String fakeNick, String messageText, long createdMs) {}
@@ -702,7 +824,7 @@ public class AutoModerClient implements ClientModInitializer {
         boolean iphistSent = false;
         String currentHistNick = "";
         final List<String> redNicks = new ArrayList<>();
-        final Map<String, Set<String>> ipsByNick = new HashMap<>();
+        final Map<String, Set<String>> subnetsByNick = new HashMap<>();
 
         ActiveAltsIpScan(String targetNick, long startedMs) {
             this.targetNick = targetNick;
