@@ -277,14 +277,15 @@ public class AutoModerClient implements ClientModInitializer {
         if (client.player == null || client.getConnection() == null) return;
 
         String modNick = getModeratorNick();
-        String notice = targetNick + " Приветствуем, Вам необходимо написать свой дискорд юзернейм Модератору " + modNick + ". "
-                + "В случае - лива с игры/игнорирование просьбы модератора до проверки и в процессе - будет моментальная блокировка. "
-                + "Признание о использовании запрещённых модификаций в чат - выдаётся первичное смягчение ввиде 30 дней.";
+        String noticePart1 = targetNick + " Приветствуем, Вам необходимо написать свой дискорд юзернейм Модератору " + modNick + ". "
+                + "В случае лива с игры или игнорирования просьбы модератора до проверки и в процессе - будет моментальная блокировка.";
+        String noticePart2 = targetNick + " Признание об использовании запрещённых модификаций в чат - выдаётся первичное смягчение в виде 30 дней.";
 
         enqueueCommand("ccheck call " + targetNick);
         enqueueCommand("tp " + targetNick);
         enqueueCommand("ccheck hold " + targetNick);
-        enqueueChatMessage(notice);
+        enqueueChatMessage(noticePart1);
+        enqueueChatMessage(noticePart2);
         enqueueCommand("seen " + targetNick);
 
         pendingWwSeen = new PendingWwSeen(targetNick, System.currentTimeMillis());
@@ -354,6 +355,9 @@ public class AutoModerClient implements ClientModInitializer {
                 if (entry != null && client.getConnection() != null) {
                     if (entry.startsWith("CHAT:")) {
                         String chatMsg = entry.substring(5);
+                        if (chatMsg.length() > 256) {
+                            chatMsg = chatMsg.substring(0, 256);
+                        }
                         client.getConnection().sendChat(chatMsg);
                     } else {
                         client.getConnection().sendCommand(entry);
