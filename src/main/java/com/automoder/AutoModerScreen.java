@@ -74,12 +74,14 @@ public class AutoModerScreen extends Screen {
     private final List<VisualButton> visualButtons = new ArrayList<>();
     private Tab currentTab = Tab.OVERVIEW;
 
-    private String targetNick51 = "";
+    private String targetNick51 = AutoModerClient.activeCheatCheck != null ? AutoModerClient.activeCheatCheck.targetNick : "";
     private String targetNickMulti = "";
     private String nickDraft = AutoModerClient.config.myNick != null ? AutoModerClient.config.myNick : "";
+    private String modNickDraft = AutoModerClient.getModeratorNick();
 
     private EditBox targetField;
     private EditBox nickField;
+    private EditBox modNickField;
 
     private int winX, winY, winW, winH;
     private final int sidebarW = 132;
@@ -200,16 +202,26 @@ public class AutoModerScreen extends Screen {
     }
 
     private void initRule51(int cx, int cw) {
-        targetField = new EditBox(this.font, cx, winY + 58, cw - 76, 20, Component.literal("Ник"));
+        boolean hasActiveCheck = AutoModerClient.activeCheatCheck != null;
+        int rightBtnsW = hasActiveCheck ? 146 : 70;
+
+        targetField = new EditBox(this.font, cx, winY + 58, cw - rightBtnsW - 6, 20, Component.literal("Ник"));
         targetField.setHint(Component.literal("Введите ник нарушителя..."));
         targetField.setValue(targetNick51);
         targetField.setResponder(s -> targetNick51 = s.trim());
         this.addRenderableWidget(targetField);
 
-        addFlatButton(cx + cw - 70, winY + 58, 70, 20, "Очистить", false, btn -> {
+        addFlatButton(cx + cw - rightBtnsW, winY + 58, 70, 20, "Очистить", false, btn -> {
             targetNick51 = "";
             rebuildScreenWidgets();
         });
+
+        if (hasActiveCheck) {
+            addFlatButton(cx + cw - 72, winY + 58, 72, 20, "Отпустить", COL_SUCCESS_SOFT, COL_SUCCESS, btn -> {
+                AutoModerClient.releaseCheatCheck();
+                rebuildScreenWidgets();
+            });
+        }
 
         int colW = (cw - 8) / 2;
         int startY = winY + 88;
@@ -236,6 +248,10 @@ public class AutoModerScreen extends Screen {
                             return;
                         }
                         String cmd = String.format(opt.cmdTemplate(), targetNick51);
+                        if (AutoModerClient.activeCheatCheck != null
+                                && AutoModerClient.activeCheatCheck.targetNick.equalsIgnoreCase(targetNick51)) {
+                            AutoModerClient.activeCheatCheck = null;
+                        }
                         if (minecraft != null && minecraft.getConnection() != null) {
                             minecraft.getConnection().sendCommand(cmd);
                             this.onClose();
@@ -331,8 +347,28 @@ public class AutoModerScreen extends Screen {
                 }
         );
 
+        modNickField = new EditBox(this.font, cx + 128, winY + 144, cw - 206, 20, Component.literal("Ник модератора"));
+        modNickField.setHint(Component.literal("astr0hunter"));
+        modNickField.setValue(modNickDraft);
+        modNickField.setResponder(s -> modNickDraft = s);
+        this.addRenderableWidget(modNickField);
+
         addFlatButton(
-                cx + cw - 134, winY + 150, 124, 22,
+                cx + cw - 72, winY + 144, 62, 20,
+                "Сохранить",
+                COL_ACCENT_SOFT, COL_ACCENT,
+                btn -> {
+                    String trimmed = modNickDraft.trim();
+                    AutoModerClient.config.moderatorNick = trimmed.isEmpty() ? "astr0hunter" : trimmed;
+                    modNickDraft = AutoModerClient.config.moderatorNick;
+                    AutoModerClient.saveConfig();
+                    AutoModerClient.info("§aНик модератора для /ww сохранён: §e" + modNickDraft);
+                    rebuildScreenWidgets();
+                }
+        );
+
+        addFlatButton(
+                cx + cw - 134, winY + 186, 124, 22,
                 "Настроить клавиши...",
                 COL_ACCENT_SOFT, COL_ACCENT,
                 btn -> {
@@ -435,7 +471,7 @@ public class AutoModerScreen extends Screen {
         drawCard(context, cx, statsY, cardW, 44);
         drawRulesIcon(context, cx + 10, statsY + 9, COL_ACCENT);
         context.text(this.font, "5.1 / 5.3", cx + 25, statsY + 9, COL_TEXT_PRIMARY, false);
-        context.text(this.font, "Читы / Твинки", cx + 10, statsY + 26, COL_TEXT_MUTED, false);
+        context.text(this.font, "Читы / Подсеть /24", cx + 10, statsY + 26, COL_TEXT_MUTED, false);
 
         int c2x = cx + cardW + gap;
         drawCard(context, c2x, statsY, cardW, 44);
@@ -455,9 +491,9 @@ public class AutoModerScreen extends Screen {
         context.text(this.font, "Активные модули (Anarchy 26.3)", cx + 12, featY + 10, COL_TEXT_PRIMARY, false);
 
         String[] items = {
-                "5.3: Авто-сверка /iphist по 3 красным никам + ручной буфер",
+                "5.3: Авто-сверка /iphist по /24 подсети (3 красных ника)",
                 "6.1 (мут 2ч) и 6.3 (бан 2д) в чате + авто /realname для ~",
-                "/ww: ccheck call -> tp -> ccheck hold -> seen (авто-лив 5.1)",
+                "/ww: ccheck -> tp -> сообщение -> таймер 05:00 + авто-лив",
                 "Тихие наказания (-s) в панелях 5.1 и Многократа"
         };
         for (int i = 0; i < items.length; i++) {
@@ -484,10 +520,13 @@ public class AutoModerScreen extends Screen {
         drawCard(context, cx, winY + 98, cw, 32);
         context.text(this.font, "Мониторинг чата и буфера обмена", cx + 10, winY + 110, COL_TEXT_PRIMARY, false);
 
-        drawCard(context, cx, winY + 138, cw, 44);
-        context.text(this.font, "Горячие клавиши (из настроек игры):", cx + 10, winY + 147, COL_TEXT_PRIMARY, false);
-        String bindsInfo = "Меню: [" + AutoModerClient.getMenuKeyName() + "]  •  Пауза: [" + AutoModerClient.getToggleKeyName() + "]";
-        context.text(this.font, bindsInfo, cx + 10, winY + 163, COL_TEXT_MUTED, false);
+        drawCard(context, cx, winY + 136, cw, 36);
+        context.text(this.font, "Модератор для /ww:", cx + 10, winY + 150, COL_TEXT_PRIMARY, false);
+
+        drawCard(context, cx, winY + 178, cw, 38);
+        context.text(this.font, "Клавиши:", cx + 10, winY + 193, COL_TEXT_PRIMARY, false);
+        String bindsInfo = "[" + AutoModerClient.getMenuKeyName() + "] / [" + AutoModerClient.getToggleKeyName() + "]";
+        context.text(this.font, bindsInfo, cx + 65, winY + 193, COL_TEXT_MUTED, false);
     }
 
     private static void drawCard(GuiGraphicsExtractor ctx, int x, int y, int w, int h) {
