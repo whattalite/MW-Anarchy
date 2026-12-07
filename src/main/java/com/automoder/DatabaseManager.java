@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -12,17 +13,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class DatabaseManager {
 
-    // Ссылка на твою базу Firebase (без слэша в конце)
     private static final String DB_URL = "https://auto-punish-default-rtdb.europe-west1.firebasedatabase.app";
-
-    // Изолированный раздел базы для Анархии (оставь пустым "", если создал отдельный проект Firebase)
     private static final String DB_PREFIX = "/anarchy";
-
-    // Секретный ключ для админ-команд в чате: /automoder db <ключ> ...
     private static final String ADMIN_KEY = "fish_N_ships01";
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
@@ -43,6 +44,7 @@ public class DatabaseManager {
 
     private static volatile AuthState state = AuthState.NOT_REGISTERED;
     private static final String HWID = computeHwid();
+    private static final Set<String> helpersCache = ConcurrentHashMap.newKeySet();
 
     public static boolean isAuthorized() {
         return state == AuthState.AUTHORIZED;
@@ -56,44 +58,29 @@ public class DatabaseManager {
         return HWID;
     }
 
-    /**
-     * Проверка сохраненного в конфиге ника при запуске игры
-     */
+    public static boolean isHelperCached(String nick) {
+        if (nick == null || nick.isBlank()) return false;
+        return helpersCache.contains(nick.trim().toLowerCase(Locale.ROOT));
+    }
+
     public static void verifySavedNickAsync() {
         String nick = AutoModerClient.config.myNick;
         if (nick == null || nick.isBlank()) {
             state = AuthState.NOT_REGISTERED;
+            syncHelpersCacheAsync();
             return;
         }
-        state = AuthState.CHECKING;
-        String lower = nick.trim().toLowerCase();
-
-        fetchRootAsync().thenAccept(root -> {
-            if (root == null) {
-                state = AuthState.DB_ERROR;
-                return;
-            }
-            if (!isHelperInJson(root, lower)) {
-                state = AuthState.NOT_HELPER;
-                return;
-            }
-            String ownerHwid = getOccupiedHwid(root, lower);
-            if (ownerHwid != null && ownerHwid.equals(HWID)) {
-                state = AuthState.AUTHORIZED;
-            } else if (ownerHwid == null) {
-                state = AuthState.NOT_REGISTERED;
-            } else {
-                state = AuthState.ALREADY_TAKEN;
-            }
-        });
+        registerNickAsync(nick);
     }
 
-    /**
-     * Одноразовая регистрация ника хелпера Анархии за текущим ПК
-     */
     public static CompletableFuture<AuthState> registerNickAsync(String rawNick) {
+        if (rawNick == null || rawNick.isBlank()) {
+            state = AuthState.NOT_REGISTERED;
+            return CompletableFuture.completedFuture(state);
+        }
+
         String cleanNick = rawNick.trim();
-        String lower = cleanNick.toLowerCase();
+        String lower = cleanNick.toLowerCase(Locale.ROOT);
         state = AuthState.CHECKING;
 
         return fetchRootAsync().thenCompose(root -> {
@@ -102,57 +89,83 @@ public class DatabaseManager {
                 return CompletableFuture.completedFuture(state);
             }
 
+            refreshHelpersCacheFromRoot(root);
+
             if (!isHelperInJson(root, lower)) {
                 state = AuthState.NOT_HELPER;
                 return CompletableFuture.completedFuture(state);
             }
 
             String existingOwner = getOccupiedHwid(root, lower);
-            if (existingOwner != null && !existingOwner.equals(HWID)) {
+            if (existingOwner != null && !existingOwner.isEmpty() && !existingOwner.equals(HWID)) {
+                if (cleanNick.equalsIgnoreCase(AutoModerClient.config.myNick)) {
+                    AutoModerClient.config.myNick = "";
+                    AutoModerClient.saveConfig();
+                }
                 state = AuthState.ALREADY_TAKEN;
                 return CompletableFuture.completedFuture(state);
             }
 
-            return putJsonAsync("/occupied/" + lower + ".json", "\"" + HWID + "\"")
-                    .thenApply(ok -> {
-                        if (ok) {
-                            AutoModerClient.config.myNick = cleanNick;
-                            AutoModerClient.saveConfig();
-                            state = AuthState.AUTHORIZED;
-                        } else {
-                            state = AuthState.DB_ERROR;
-                        }
-                        return state;
-                    });
+            JsonObject bindObj = new JsonObject();
+            bindObj.addProperty("nick", cleanNick);
+            bindObj.addProperty("hwid", HWID);
+            bindObj.addProperty("occupied", true);
+            bindObj.addProperty("claimedAt", System.currentTimeMillis());
+
+            CompletableFuture<Boolean> writeOccupied = putJsonAsync("/occupied/" + encodeSegment(lower) + ".json", "\"" + HWID + "\"");
+            CompletableFuture<Boolean> writeBinding = putJsonAsync("/bindings/" + encodeSegment(lower) + ".json", bindObj.toString());
+
+            return CompletableFuture.allOf(writeOccupied, writeBinding).thenApply(v -> {
+                if (writeOccupied.join() && writeBinding.join()) {
+                    AutoModerClient.config.myNick = cleanNick;
+                    AutoModerClient.saveConfig();
+                    helpersCache.add(lower);
+                    state = AuthState.AUTHORIZED;
+                } else {
+                    state = AuthState.DB_ERROR;
+                }
+                return state;
+            });
         });
     }
 
-    // --- Админ-управление базой Анархии из игры ---
+    public static void syncHelpersCacheAsync() {
+        fetchRootAsync().thenAccept(root -> {
+            if (root != null) {
+                refreshHelpersCacheFromRoot(root);
+            }
+        });
+    }
 
     public static boolean checkAdminKey(String key) {
         return ADMIN_KEY.equals(key);
     }
 
     public static CompletableFuture<Boolean> adminSetHelper(String nick, boolean allowed) {
-        String lower = nick.trim().toLowerCase();
+        String lower = nick.trim().toLowerCase(Locale.ROOT);
+        String enc = encodeSegment(lower);
         if (allowed) {
-            return putJsonAsync("/helpers/" + lower + ".json", "true");
+            helpersCache.add(lower);
+            return putJsonAsync("/helpers/" + enc + ".json", "true");
         } else {
-            return deleteAsync("/helpers/" + lower + ".json")
-                    .thenCompose(ok -> deleteAsync("/occupied/" + lower + ".json"));
+            helpersCache.remove(lower);
+            return deleteAsync("/helpers/" + enc + ".json")
+                    .thenCompose(ok -> deleteAsync("/users/" + enc + ".json"))
+                    .thenCompose(ok -> deleteAsync("/occupied/" + enc + ".json"))
+                    .thenCompose(ok -> deleteAsync("/bindings/" + enc + ".json"));
         }
     }
 
     public static CompletableFuture<Boolean> adminSetOccupied(String nick, boolean occupied) {
-        String lower = nick.trim().toLowerCase();
+        String lower = nick.trim().toLowerCase(Locale.ROOT);
+        String enc = encodeSegment(lower);
         if (occupied) {
-            return putJsonAsync("/occupied/" + lower + ".json", "\"manual_lock\"");
+            return putJsonAsync("/occupied/" + enc + ".json", "\"manual_lock\"");
         } else {
-            return deleteAsync("/occupied/" + lower + ".json");
+            return deleteAsync("/occupied/" + enc + ".json")
+                    .thenCompose(ok -> deleteAsync("/bindings/" + enc + ".json"));
         }
     }
-
-    // --- HTTP и парсинг JSON ---
 
     private static CompletableFuture<JsonObject> fetchRootAsync() {
         try {
@@ -162,10 +175,12 @@ public class DatabaseManager {
                     .GET()
                     .build();
 
-            return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+            return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
                     .thenApply(resp -> {
                         if (resp.statusCode() != 200) return null;
-                        JsonElement el = JsonParser.parseString(resp.body());
+                        String body = resp.body();
+                        if (body == null || body.equals("null") || body.isBlank()) return new JsonObject();
+                        JsonElement el = JsonParser.parseString(body);
                         return el.isJsonObject() ? el.getAsJsonObject() : new JsonObject();
                     })
                     .exceptionally(ex -> null);
@@ -178,13 +193,13 @@ public class DatabaseManager {
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(DB_URL + DB_PREFIX + path))
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", "application/json; charset=UTF-8")
                     .timeout(Duration.ofSeconds(6))
-                    .PUT(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .PUT(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
                     .build();
 
-            return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofString())
-                    .thenApply(resp -> resp.statusCode() == 200)
+            return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                    .thenApply(resp -> resp.statusCode() >= 200 && resp.statusCode() < 300)
                     .exceptionally(ex -> false);
         } catch (Exception e) {
             return CompletableFuture.completedFuture(false);
@@ -199,25 +214,79 @@ public class DatabaseManager {
                     .DELETE()
                     .build();
 
-            return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofString())
-                    .thenApply(resp -> resp.statusCode() == 200)
+            return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                    .thenApply(resp -> resp.statusCode() >= 200 && resp.statusCode() < 300)
                     .exceptionally(ex -> false);
         } catch (Exception e) {
             return CompletableFuture.completedFuture(false);
         }
     }
 
+    private static void refreshHelpersCacheFromRoot(JsonObject root) {
+        for (String branch : List.of("helpers", "users")) {
+            if (root.has(branch) && root.get(branch).isJsonObject()) {
+                for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject(branch).entrySet()) {
+                    if (isNodeAllowed(entry.getValue())) {
+                        helpersCache.add(entry.getKey().trim().toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+    }
+
     private static boolean isHelperInJson(JsonObject root, String lowerNick) {
-        if (!root.has("helpers") || !root.get("helpers").isJsonObject()) return false;
-        JsonObject helpers = root.getAsJsonObject("helpers");
-        return helpers.has(lowerNick) && helpers.get(lowerNick).getAsBoolean();
+        for (String branch : List.of("helpers", "users")) {
+            if (root.has(branch) && root.get(branch).isJsonObject()) {
+                JsonObject obj = root.getAsJsonObject(branch);
+                for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+                    if (entry.getKey().trim().toLowerCase(Locale.ROOT).equals(lowerNick)) {
+                        return isNodeAllowed(entry.getValue());
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isNodeAllowed(JsonElement val) {
+        if (val == null || val.isJsonNull()) return false;
+        if (val.isJsonPrimitive() && val.getAsJsonPrimitive().isBoolean()) {
+            return val.getAsBoolean();
+        }
+        if (val.isJsonObject()) {
+            JsonObject obj = val.getAsJsonObject();
+            return !obj.has("allowed") || obj.get("allowed").getAsBoolean();
+        }
+        return false;
     }
 
     private static String getOccupiedHwid(JsonObject root, String lowerNick) {
-        if (!root.has("occupied") || !root.get("occupied").isJsonObject()) return null;
-        JsonObject occupied = root.getAsJsonObject("occupied");
-        if (!occupied.has(lowerNick) || occupied.get(lowerNick).isJsonNull()) return null;
-        return occupied.get(lowerNick).getAsString();
+        if (root.has("bindings") && root.get("bindings").isJsonObject()) {
+            JsonObject bindings = root.getAsJsonObject("bindings");
+            for (Map.Entry<String, JsonElement> entry : bindings.entrySet()) {
+                if (entry.getKey().trim().toLowerCase(Locale.ROOT).equals(lowerNick) && entry.getValue().isJsonObject()) {
+                    JsonObject b = entry.getValue().getAsJsonObject();
+                    if (b.has("hwid") && !b.get("hwid").isJsonNull()) {
+                        String h = b.get("hwid").getAsString().trim();
+                        if (!h.isEmpty()) return h;
+                    }
+                }
+            }
+        }
+
+        if (root.has("occupied") && root.get("occupied").isJsonObject()) {
+            JsonObject occupied = root.getAsJsonObject("occupied");
+            for (Map.Entry<String, JsonElement> entry : occupied.entrySet()) {
+                if (entry.getKey().trim().toLowerCase(Locale.ROOT).equals(lowerNick) && !entry.getValue().isJsonNull()) {
+                    return entry.getValue().getAsString().trim();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String encodeSegment(String s) {
+        return URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private static String computeHwid() {
