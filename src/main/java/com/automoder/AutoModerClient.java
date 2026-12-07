@@ -10,7 +10,8 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
@@ -420,36 +421,40 @@ public class AutoModerClient implements ClientModInitializer {
     }
 
     private void registerHudRenderer() {
-        HudRenderCallback.EVENT.register((GuiGraphicsExtractor context, DeltaTracker tickCounter) -> {
-            if (!DatabaseManager.isAuthorized() || activeCheatCheck == null) return;
+        HudElementRegistry.attachElementBefore(
+                VanillaHudElements.CHAT,
+                Identifier.fromNamespaceAndPath("automoder", "cheat_check_timer"),
+                (GuiGraphicsExtractor context, DeltaTracker tickCounter) -> {
+                    if (!DatabaseManager.isAuthorized() || activeCheatCheck == null) return;
 
-            Minecraft client = Minecraft.getInstance();
-            if (client.player == null || client.options.hideGui) return;
+                    Minecraft client = Minecraft.getInstance();
+                    if (client.player == null) return;
 
-            long remMs = activeCheatCheck.getRemainingMs();
-            long totalSec = remMs / 1000L;
-            long min = totalSec / 60L;
-            long sec = totalSec % 60L;
-            String timerStr = remMs > 0 ? String.format("%02d:%02d", min, sec) : "00:00 (ВРЕМЯ ВЫШЛО)";
+                    long remMs = activeCheatCheck.getRemainingMs();
+                    long totalSec = remMs / 1000L;
+                    long min = totalSec / 60L;
+                    long sec = totalSec % 60L;
+                    String timerStr = remMs > 0 ? String.format("%02d:%02d", min, sec) : "00:00 (ВРЕМЯ ВЫШЛО)";
 
-            int boxW = 192;
-            int boxH = 54;
-            int x = 10;
-            int y = 10;
+                    int boxW = 192;
+                    int boxH = 54;
+                    int x = 10;
+                    int y = 10;
 
-            int accentCol = remMs > 60_000L ? 0xFF5B8DEF : (remMs > 0 ? 0xFFF59E0B : 0xFFEF4444);
+                    int accentCol = remMs > 60_000L ? 0xFF5B8DEF : (remMs > 0 ? 0xFFF59E0B : 0xFFEF4444);
 
-            context.fill(x, y, x + boxW, y + boxH, 0xEC111318);
-            context.fill(x, y, x + 3, y + boxH, accentCol);
-            context.fill(x, y, x + boxW, y + 1, 0xFF252A36);
-            context.fill(x, y + boxH - 1, x + boxW, y + boxH, 0xFF252A36);
-            context.fill(x + boxW - 1, y, x + boxW, y + boxH, 0xFF252A36);
+                    context.fill(x, y, x + boxW, y + boxH, 0xEC111318);
+                    context.fill(x, y, x + 3, y + boxH, accentCol);
+                    context.fill(x, y, x + boxW, y + 1, 0xFF252A36);
+                    context.fill(x, y + boxH - 1, x + boxW, y + boxH, 0xFF252A36);
+                    context.fill(x + boxW - 1, y, x + boxW, y + boxH, 0xFF252A36);
 
-            context.text(client.font, "Проверка 5.1 (Анархия)", x + 9, y + 7, 0xFFF3F4F6, false);
-            context.text(client.font, "Игрок: " + activeCheatCheck.targetNick, x + 9, y + 20, 0xFF8A91A4, false);
-            context.text(client.font, "Таймер: " + timerStr, x + 9, y + 32, accentCol, false);
-            context.text(client.font, "Меню [" + getMenuKeyName() + "] -> 5.1", x + 9, y + 43, 0xFF6B7280, false);
-        });
+                    context.text(client.font, "Проверка 5.1 (Анархия)", x + 9, y + 7, 0xFFF3F4F6, false);
+                    context.text(client.font, "Игрок: " + activeCheatCheck.targetNick, x + 9, y + 20, 0xFF8A91A4, false);
+                    context.text(client.font, "Таймер: " + timerStr, x + 9, y + 32, accentCol, false);
+                    context.text(client.font, "Меню [" + getMenuKeyName() + "] -> 5.1", x + 9, y + 43, 0xFF6B7280, false);
+                }
+        );
     }
 
     private void evaluateAndFinishIpScan(ActiveAltsIpScan scan) {
